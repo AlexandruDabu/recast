@@ -1,0 +1,73 @@
+export type Lane = "speech" | "screen" | "product" | "logo" | "text" | "cta";
+export type Difficulty = "easy" | "ok" | "risky";
+export type Method = "static" | "planar" | "text" | "voice" | "lipsync" | "ai-video";
+
+/** Normalized (0–1) box in frame coordinates. */
+export type Box = { label: string; x: number; y: number; w: number; h: number };
+
+export type Moment = {
+  id: string;
+  lane: Lane;
+  start: number;
+  end: number;
+  title: string;
+  detail: string;
+  methods: Method[];
+  difficulty: Difficulty;
+  confidence: number;
+  boxes?: Box[];
+  /** linked moments that must stay consistent (e.g. spoken mention ↔ product) */
+  links?: string[];
+};
+
+export type TranscriptLine = { start: number; end: number; text: string };
+
+export type Pitch = {
+  format: string;
+  sponsor: string;
+  product: string;
+  claim: string;
+  cta: string;
+  audience: string;
+  language: string;
+  note?: string;
+};
+
+export type PlanItem = {
+  id: string;
+  momentId: string;
+  change: string;
+  original?: string;
+  newLine?: string;
+  asset?: { kind: "attach" | "generate"; label: string };
+  methods: Method[];
+  difficulty: Difficulty;
+  enabled: boolean;
+};
+
+export type ChatMessage = {
+  id: string;
+  role: "director" | "user";
+  text: string;
+  at: string;
+  log?: string[];
+  simulated?: boolean;
+};
+
+export type Project = {
+  id: string;
+  title: string;
+  creator: string;
+  source: string;
+  video: string;
+  poster: string;
+  duration: number;
+  fps: number;
+  width: number;
+  height: number;
+  status: "analyzed" | "analyzing" | "rendering";
+  pitch: Pitch;
+  moments: Moment[];
+  transcript: TranscriptLine[];
+  suggestions: string[];
+};

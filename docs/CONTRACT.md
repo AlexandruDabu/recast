@@ -1,0 +1,118 @@
+# CONTRACT — shared shapes & interfaces (v1)
+
+Source of truth between `web/`, `backend/`, `engine/`. TypeScript mirror: `web/src/lib/types.ts`.
+Change only via the orchestrator. All JSON is camelCase. Times are **seconds (float)**. Boxes are **normalized 0–1** in frame coords.
+
+## 1. Data shapes
+
+```ts
+type Lane = "speech" | "screen" | "product" | "logo" | "text" | "cta";
+type Difficulty = "easy" | "ok" | "risky";
+type Method = "static" | "planar" | "text" | "voice" | "lipsync" | "ai-video";
+type Box = { label: string; x: number; y: number; w: number; h: number };
+
+type Moment = {
+  id: string; lane: Lane; start: number; end: number;
+  title: string; detail: string;
+  methods: Method[]; difficulty: Difficulty; confidence: number; // 0–1
+  boxes?: Box[];          // where it is in frame (static items: one set; moving: first appearance)
+  links?: string[];       // ids of moments that must stay consistent
+};
+type TranscriptLine = { start: number; end: number; text: string };
+type Pitch = { format; sponsor; product; claim; cta; audience; language: string; note?: string };
+
+type Project = {
+  id: string; title: string; creator: string; source: string;
+  video: string;          // URL the browser can load, e.g. "/files/selly-outro/source.mp4"
+  poster: string;         // e.g. "/files/selly-outro/poster.jpg"
+  duration: number; fps: number; width: number; height: number;
+  status: "uploaded" | "analyzing" | "analyzed" | "rendering" | "error";
+  pitch: Pitch; moments: Moment[]; transcript: TranscriptLine[];
+  suggestions: string[];  // 3–4 one-click Director prompts
+};
+
+type PlanItem = {
+  id: string; momentId: string;
+  change: string;         // human sentence: what changes
+  original?: string;      // original spoken text (speech/cta)
+  newLine?: string;       // new spoken text (speech/cta), same duration ±10%
+  asset?: { kind: "attach" | "generate"; label: string; assetId?: string };
+  methods: Method[]; difficulty: Difficulty; enabled: boolean;
+};
+type ChatMessage = { id; role: "director" | "user"; text; at: string; log?: string[]; simulated?: boolean };
+
+type Job = {
+  id: string; kind: "analyze" | "render" | "asset";
+  projectId: string; status: "queued" | "running" | "done" | "error";
+  progress: number;       // 0–1
+  stage: string;          // e.g. "transcribe", "vision", "plate", "lipsync", "assemble"
+  log: string[];          // short human lines, newest last
+  result?: any;           // e.g. { renderId } or { assetId }
+  error?: string;
+};
+type Asset = { id: string; projectId: string; kind: "image" | "video" | "audio" | "logo";
+  source: "upload" | "generated"; url: string; label: string; forMomentId?: string };
+type Render = { id: string; projectId: string; version: number; status: Job["status"];
+  output?: string /* URL */; plan: PlanItem[]; createdAt: string;
+  qa?: { flicker?: number; seam?: number; avSync?: number; notes?: string[] } };
+```
+
+## 2. HTTP API (backend, FastAPI on :8000; web proxies `/api/*` and `/files/*`)
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/api/health` | | `{ ok, services: { fal, anthropic, elevenlabs, cobalt } }` |
+| GET | `/api/projects` | | `Project[]` |
+| GET | `/api/projects/{id}` | | `Project` |
+| POST | `/api/projects` | multipart `file` **or** JSON `{ url }` (cobalt / yt-dlp) | `{ project: Project, job: Job }` (analyze job started) |
+| POST | `/api/projects/{id}/analyze` | | `Job` (re-run analysis) |
+| GET | `/api/jobs/{jobId}` | | `Job` (poll every ~1s) |
+| POST | `/api/projects/{id}/director` | `{ message: string, assetIds?: string[], history?: ChatMessage[] }` | `{ reply: ChatMessage, plan: PlanItem[] }` |
+| POST | `/api/projects/{id}/assets` | multipart `file`, `label?`, `forMomentId?` | `Asset` |
+| POST | `/api/projects/{id}/assets/generate` | `{ planItemId, prompt? }` | `Job` → result `{ assetId }` |
+| GET | `/api/projects/{id}/assets` | | `Asset[]` |
+| POST | `/api/projects/{id}/preview` | `{ plan: PlanItem[] }` | `Job` → result `{ frames: [{ momentId, before, after }] }` (URLs) |
+| POST | `/api/projects/{id}/render` | `{ plan: PlanItem[] }` | `Job` → result `{ renderId }` |
+| GET | `/api/projects/{id}/renders` | | `Render[]` |
+| GET | `/files/{path}` | | static files from `projects/` |
+
+Errors: `{ error: string }` with proper status code. CORS open for `http://localhost:3000`.
+
+## 3. Disk layout (`projects/<id>/`)
+```
+project.json            # Project (the API returns this)
+source.mp4              # original (H.264 normalized if needed)
+poster.jpg
+audio.mp3 | audio.wav   # extracted audio
+transcript.json         # raw Scribe output (word-level)
+frames/                 # sampled analysis frames (jpg)
+analysis/               # ocr.json, vision.json, shots.json, promo_map.json
+chat.json               # ChatMessage[]
+plan.json               # latest PlanItem[]
+assets/<assetId>.*      # + assets.json (Asset[])
+renders/<renderId>/     # segments/, previews/, output.mp4, render.json (Render)
+jobs/<jobId>.json       # Job
+```
+
+## 4. Engine interface (Python, `engine/` package, called by backend)
+
+Backend calls engine **in-process from a background job**, passing paths, a progress callback and a logger. Engine never talks HTTP.
+
+```python
+# engine/api.py
+def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir: Path,
+           progress: Callable[[float, str, str], None]) -> dict:
+    """Apply enabled PlanItems to source.mp4, write out_dir/output.mp4. Returns Render-like dict incl. qa."""
+
+def preview(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir: Path,
+            progress: Callable[[float, str, str], None]) -> list[dict]:
+    """Key-frame before/after per moment (fast, no full render). Returns [{momentId, before, after}] paths."""
+
+# building blocks (also runnable as CLIs for testing, e.g. `python -m engine.static_plate ...`)
+def static_plate_swap(video: Path, hero_still: Path, region_mask: Path, out: Path, **opts) -> Path
+def make_hero_still(video: Path, t: float, region_mask: Path, prompt: str, refs: list[Path], out: Path) -> Path  # fal image edit
+def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: Path, lipsync: bool = True) -> Path
+```
+`progress(fraction, stage, log_line)`.
+
+Asset generation of **audio** (voice clone/TTS) lives in backend; engine receives the finished audio file.
