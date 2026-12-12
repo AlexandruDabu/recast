@@ -5,7 +5,7 @@ import snapshot from "../../../../showcase/snapshot.json";
 // next.config rewrites /api/* here when RECAST_SHOWCASE=1. Anything that would generate returns 503.
 const DATA = snapshot as Record<string, unknown>;
 const READ_ONLY = {
-  error: "Read-only showcase: new renders run in the local studio. Every version shown here was made by the real pipeline.",
+  error: "This online demo is read-only: this step runs in the full studio. Everything shown here is real output.",
 };
 
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {

@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Brackets } from "@/components/hack/frame";
 import { api, pollJob, type Job, type Render } from "@/lib/api";
 import { greeting, simulateDirector } from "@/lib/director-sim";
+import { replayDirector, SHOWCASE } from "@/lib/showcase";
 import type { ChatMessage, PlanItem, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { VideoStage } from "./video-stage";
@@ -170,6 +171,20 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
       setAssetIds(ids);
     }
 
+    if (SHOWCASE) {
+      // online demo: no backend to render, so open the closest finished version
+      await new Promise((r) => setTimeout(r, 900));
+      const out = replayDirector(text, renders);
+      setMessages((ms) => [...ms, { id: `d-${Date.now()}`, role: "director", text: out.text, at: now() }]);
+      setThinking(false);
+      if (out.render) {
+        setRender(out.render);
+        setCompareLeft(null);
+        setView("ab");
+      }
+      return;
+    }
+
     let reply: ChatMessage;
     let next: PlanItem[];
     try {
@@ -192,6 +207,10 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
 
   // ── render ──────────────────────────────────────────────────────────────
   const recast = async () => {
+    if (SHOWCASE) {
+      toast("Online demo", { description: "Rendering runs in the full studio. Open a version to see finished renders." });
+      return;
+    }
     if (mode !== "live") {
       toast("Recast needs the backend", { description: "Start it on :8000. The studio is in demo mode." });
       return;
@@ -218,6 +237,10 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
   };
 
   const preview = async () => {
+    if (SHOWCASE) {
+      toast("Online demo", { description: "Previews run in the full studio." });
+      return;
+    }
     if (mode !== "live") {
       toast("Preview needs the backend", { description: "Start it on :8000." });
       return;
@@ -338,7 +361,13 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
                 </TabsList>
               </div>
               <TabsContent value="director" className="min-h-0 flex-1">
-                <DirectorChat messages={messages} thinking={thinking} suggestions={project.suggestions} onSend={send} />
+                <DirectorChat
+                  messages={messages}
+                  thinking={thinking}
+                  suggestions={project.suggestions}
+                  note={SHOWCASE ? 'online demo · opens finished versions · try "now in English" or "one for Chio"' : undefined}
+                  onSend={send}
+                />
               </TabsContent>
               <TabsContent value="plan" className="min-h-0 flex-1">
                 <EditPlan

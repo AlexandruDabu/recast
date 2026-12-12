@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   devIndicators: false,
+  // hosted showcase flag for the browser (studio replays renders instead of calling the backend)
+  env: { NEXT_PUBLIC_RECAST_SHOWCASE: process.env.RECAST_SHOWCASE === "1" ? "1" : "" },
   turbopack: {
     rules: {
       "*.css": {

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
 import { Frame } from "@/components/hack/frame";
+import { SHOWCASE } from "@/lib/showcase";
 import { pollJob, type Job } from "@/lib/api";
 import { VerticalPlayer } from "./vertical-player";
 import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
@@ -50,13 +51,15 @@ export function CreateView() {
             Pick a song. We find the hook and make the TikToks, with fictional creators, on the beat.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAdding((a) => !a)}
-          className="label-mono inline-flex items-center gap-1.5 rounded-sm border border-primary/50 bg-primary/10 px-3 py-2 text-[10.5px] text-primary hover:bg-primary/20"
-        >
-          <Plus className="size-3.5" /> add a song
-        </button>
+        {!SHOWCASE && (
+          <button
+            type="button"
+            onClick={() => setAdding((a) => !a)}
+            className="label-mono inline-flex items-center gap-1.5 rounded-sm border border-primary/50 bg-primary/10 px-3 py-2 text-[10.5px] text-primary hover:bg-primary/20"
+          >
+            <Plus className="size-3.5" /> add a song
+          </button>
+        )}
       </div>
 
       {offline && (
@@ -307,7 +310,7 @@ function SongPanel({ id }: { id: string }) {
           ))}
         </div>
       )}
-      {song.status === "ready" && (
+      {song.status === "ready" && !SHOWCASE && (
         <Frame label="make more">
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap gap-2">
@@ -413,18 +416,20 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
             ))}
           </div>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-          <span />
-          <button
-            type="button"
-            disabled={!!job}
-            onClick={onRender}
-            className="label-mono inline-flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[10px] text-primary-foreground hover:brightness-110 disabled:opacity-60"
-          >
-            {job ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
-            {job ? `${Math.round(job.progress > 1 ? job.progress : (job.progress ?? 0) * 100)}%` : done.length ? "render again" : `render · ~$${c.estCost.toFixed(2)}`}
-          </button>
-        </div>
+        {!SHOWCASE && (
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+            <span />
+            <button
+              type="button"
+              disabled={!!job}
+              onClick={onRender}
+              className="label-mono inline-flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[10px] text-primary-foreground hover:brightness-110 disabled:opacity-60"
+            >
+              {job ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
+              {job ? `${Math.round(job.progress > 1 ? job.progress : (job.progress ?? 0) * 100)}%` : done.length ? "render again" : `render · ~$${c.estCost.toFixed(2)}`}
+            </button>
+          </div>
+        )}
         {job && <div className="truncate font-mono text-[10.5px] text-muted-foreground">{job.log.at(-1) ?? job.stage}</div>}
       </div>
     </Frame>

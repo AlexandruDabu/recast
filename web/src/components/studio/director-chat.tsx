@@ -11,11 +11,14 @@ export function DirectorChat({
   messages,
   thinking,
   suggestions,
+  note,
   onSend,
 }: {
   messages: ChatMessage[];
   thinking: boolean;
   suggestions: string[];
+  /** One line above the composer (e.g. the online demo's limits). */
+  note?: string;
   onSend: (text: string, files: File[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -79,6 +82,7 @@ export function DirectorChat({
             ))}
           </div>
         )}
+        {note && <div className="mb-2 font-mono text-[10.5px] text-amber/90">{note}</div>}
         {files.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">
             {files.map((f) => (

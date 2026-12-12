@@ -1,0 +1,28 @@
+import type { Render } from "./api";
+
+/** True on the hosted, read-only showcase (Vercel): no backend, so nothing renders there. Inlined at build by next.config. */
+export const SHOWCASE = process.env.NEXT_PUBLIC_RECAST_SHOWCASE === "1";
+
+// what people ask for → a word in the version's title
+const MATCH: [RegExp, RegExp][] = [
+  [/chio/i, /chio/i],
+  [/english|\bus\b|usa|america|translat|\ben\b/i, /english/i],
+  [/romanian|line|script|voice|say|speak|rewrite|aurum|holiday|\bad\b/i, /new line/i],
+  [/truffle|chip|bag|swap|product|replace|brand/i, /new chips$/i],
+];
+
+/** Showcase Director: no render here, so answer with the closest version that was already rendered. */
+export function replayDirector(text: string, renders: Render[]): { text: string; render: Render | null } {
+  for (const [ask, title] of MATCH) {
+    if (!ask.test(text)) continue;
+    const r = renders.find((x) => title.test(x.title ?? ""));
+    if (r) {
+      return {
+        text: `This online demo can't render, so here is the closest finished version: v${r.version} · ${r.title}. Opened next to the original.`,
+        render: r,
+      };
+    }
+  }
+  const tries = renders.length ? ' Try "make it AURUM", "now in English" or "one for Chio".' : "";
+  return { text: `This online demo replays finished versions; new renders run in the full studio.${tries}`, render: null };
+}
