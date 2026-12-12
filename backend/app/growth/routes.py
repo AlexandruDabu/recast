@@ -1,4 +1,5 @@
-"""HTTP routes for the growth features (CONTRACT §5). Errors -> {error} via main.py's handlers."""
+"""HTTP routes for the growth features (CONTRACT §5 scanner + deals, §7 campaigns). Errors -> {error} via main.py.
+Deals with a `campaignId` are run by negotiator.py (campaign flow); older deals keep the §5 flow in deals.py."""
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -95,9 +96,9 @@ async def post_deal(req: Request):
 
 
 @router.get("/api/deals")
-def get_deals():
+def get_deals(campaignId: str | None = None):
     from . import deals
-    return [deals.public(d) for d in deals.list_deals()]
+    return [deals.public(d) for d in deals.list_deals() if not campaignId or d.get("campaignId") == campaignId]
 
 
 @router.get("/api/deals/{deal_id}")
@@ -109,11 +110,18 @@ def get_deal(deal_id: str):
     return deals.public(d)
 
 
+def _is_campaign_deal(deal_id: str) -> bool:
+    from . import deals
+    d = deals.load(deal_id)
+    return bool(d and d.get("campaignId"))
+
+
 @router.post("/api/deals/{deal_id}/reply")
 async def post_deal_reply(deal_id: str, req: Request):
-    from . import deals
+    from . import deals, negotiator
     body = await _json(req)
-    return await run_in_threadpool(_deal_call, deals.reply, deal_id, body.get("text") or "")
+    fn = negotiator.reply if _is_campaign_deal(deal_id) else deals.reply
+    return await run_in_threadpool(_deal_call, fn, deal_id, body.get("text") or "")
 
 
 @router.post("/api/deals/{deal_id}/simulate")
@@ -124,4 +132,65 @@ async def post_deal_simulate(deal_id: str, req: Request):
     except Exception:  # noqa: BLE001
         body = {}
     persona = body.get("persona") if isinstance(body, dict) else None
-    return await run_in_threadpool(_deal_call, deals.simulate, deal_id, persona)
+    from . import negotiator
+    fn = negotiator.simulate if _is_campaign_deal(deal_id) else deals.simulate
+    return await run_in_threadpool(_deal_call, fn, deal_id, persona)
+
+
+@router.post("/api/deals/{deal_id}/demographics")
+async def post_deal_demographics(deal_id: str, req: Request):
+    from . import negotiator
+    body = await _json(req)
+    if not _is_campaign_deal(deal_id):
+        raise HTTPException(409, "demographics only apply to campaign deals")
+    return await run_in_threadpool(_deal_call, negotiator.demographics, deal_id, body)
+
+
+# ---------------- campaigns (CONTRACT §7) ----------------
+
+def _campaign_call(fn, *args):
+    from . import campaigns
+    try:
+        return campaigns.public(fn(*args))
+    except campaigns.CampaignError as e:
+        raise HTTPException(e.status, str(e))
+
+
+@router.post("/api/campaigns")
+async def post_campaign(req: Request):
+    from . import campaigns
+    body = await _json(req)
+    return await run_in_threadpool(_campaign_call, campaigns.create, body)
+
+
+@router.get("/api/campaigns")
+def get_campaigns():
+    from . import campaigns
+    return [campaigns.public(c) for c in campaigns.list_campaigns()]
+
+
+@router.get("/api/campaigns/{cid}")
+def get_campaign(cid: str):
+    from . import campaigns, deals
+    c = campaigns.load(cid)
+    if not c:
+        raise HTTPException(404, f"campaign '{cid}' not found")
+    ds = campaigns.deals_of(c)
+    return {"campaign": campaigns.public(campaigns.with_spend(c, ds)), "deals": [deals.public(d) for d in ds]}
+
+
+@router.patch("/api/campaigns/{cid}")
+async def patch_campaign(cid: str, req: Request):
+    from . import campaigns
+    body = await _json(req)
+    return await run_in_threadpool(_campaign_call, campaigns.patch, cid, body)
+
+
+@router.post("/api/campaigns/{cid}/deals")
+async def post_campaign_deal(cid: str, req: Request):
+    from . import campaigns, negotiator
+    body = await _json(req)
+    try:
+        return await run_in_threadpool(_deal_call, negotiator.create_deal, cid, body)
+    except campaigns.CampaignError as e:
+        raise HTTPException(e.status, str(e))

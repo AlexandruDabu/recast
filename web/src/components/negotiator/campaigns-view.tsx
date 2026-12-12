@@ -81,6 +81,7 @@ export function CampaignsView() {
   const prefillCreator = search.get("creator") ?? "";
 
   const [list, setList] = useState<Campaign[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [active, setActive] = useState<{ campaign: Campaign; deals: Deal[] } | null>(null);
   const [sample, setSample] = useState(false);
   const [legacy, setLegacy] = useState(false);
@@ -99,11 +100,13 @@ export function CampaignsView() {
     api.campaigns().then(
       (xs) => {
         setList(xs);
+        setLoaded(true);
         if (!xs.length) setCreating(true);
       },
       () => {
         setList([SAMPLE_CAMPAIGN]);
         setSample(true);
+        setLoaded(true);
       },
     );
   }, []);
@@ -135,7 +138,10 @@ export function CampaignsView() {
         setActive(r);
         setCreating(false);
       },
-      () => toast.error("Could not load that campaign"),
+      () => {
+        toast.error("Could not load that campaign");
+        setCreating(true);
+      },
     );
   }, [openId]);
 
@@ -227,7 +233,7 @@ export function CampaignsView() {
               </button>
             }
           >
-            {list.length === 0 && <p className="p-4 text-[12.5px] text-muted-foreground">No campaigns yet.</p>}
+            {loaded && list.length === 0 && <p className="p-4 text-[12.5px] text-muted-foreground">No campaigns yet.</p>}
             {list.map((c) => (
               <button
                 key={c.id}
@@ -254,7 +260,11 @@ export function CampaignsView() {
         </div>
 
         <div className="min-w-0 space-y-4">
-          {creating || !active ? (
+          {!loaded || (openId && !active && !creating) ? (
+            <div className="rounded-md border border-border px-5 py-10 font-mono text-[12px] text-muted-foreground">
+              <Loader2 className="mr-2 inline size-3.5 animate-spin" /> loading campaigns…
+            </div>
+          ) : creating || !active ? (
             <NewCampaign busy={busy === "create"} onCreate={create} onCancel={list.length ? () => setCreating(false) : undefined} />
           ) : (
             <>
@@ -813,15 +823,22 @@ function ValuationCard({ deal, c }: { deal: Deal; c: Campaign }) {
         </div>
         {v ? (
           <>
-            <div className="relative mt-7 mb-7 h-2 rounded-full bg-muted">
+            <div className="relative mt-3 h-2 rounded-full bg-muted">
               <span className="absolute inset-y-0 rounded-full bg-muted-foreground/25" style={{ left: pos(c.feeRange[0]), width: `calc(${pos(c.feeRange[1])} - ${pos(c.feeRange[0])})` }} />
-              <Tick at={pos(v.openingOffer)} label="open" className="bg-cyan text-cyan" />
-              <Tick at={pos(v.fairFee)} label="fair" className="bg-primary text-primary" top />
-              <Tick at={pos(v.walkAway)} label="walk-away" className="bg-ember text-ember" />
-              {ask != null && <Tick at={pos(ask)} label="their ask" className="bg-violet text-violet" top={Math.abs(ask - v.fairFee) > top * 0.12} />}
+              <Tick at={pos(v.openingOffer)} className="bg-cyan" />
+              <Tick at={pos(v.fairFee)} className="bg-primary" />
+              <Tick at={pos(v.walkAway)} className="bg-ember" />
+              {ask != null && <Tick at={pos(ask)} className="bg-violet" />}
               {onTable != null && (
                 <span className="absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow-[0_0_10px_var(--signal)]" style={{ left: pos(onTable) }} />
               )}
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
+              <Legend dot="bg-cyan" k="open" v={money(v.openingOffer, c.currency)} />
+              <Legend dot="bg-primary" k="fair" v={money(v.fairFee, c.currency)} />
+              <Legend dot="bg-ember" k="walk-away" v={money(v.walkAway, c.currency)} />
+              {ask != null && <Legend dot="bg-violet" k="their ask" v={money(ask, c.currency)} />}
+              <span className="text-muted-foreground/60">grey = campaign range</span>
             </div>
             <dl className="space-y-1.5 font-mono text-[11.5px]">
               <Row k="audience match" v={`${v.audienceMatch}%`} />
@@ -1043,11 +1060,15 @@ function Bar({ k, pct }: { k: string; pct: number }) {
   );
 }
 
-function Tick({ at, label, className, top }: { at: string; label: string; className: string; top?: boolean }) {
+function Tick({ at, className }: { at: string; className: string }) {
+  return <span className={cn("absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full", className)} style={{ left: at }} />;
+}
+
+function Legend({ dot, k, v }: { dot: string; k: string; v: string }) {
   return (
-    <span className="absolute top-1/2" style={{ left: at }}>
-      <span className={cn("absolute -translate-x-1/2 -translate-y-1/2 h-3.5 w-0.5 rounded-full", className.split(" ")[0])} />
-      <span className={cn("label-mono absolute -translate-x-1/2 text-[8.5px] whitespace-nowrap", className.split(" ")[1], top ? "-top-6" : "top-3")}>{label}</span>
+    <span className="inline-flex items-center gap-1">
+      <span className={cn("size-1.5 rounded-full", dot)} />
+      {k} <span className="text-foreground/80">{v}</span>
     </span>
   );
 }

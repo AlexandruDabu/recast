@@ -365,5 +365,23 @@ def simulate(deal_id: str, persona: str | None = None) -> dict:
         return save(d)
 
 
+PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10)}  # $/MTok in, out, cache read
+
+
+def cost_usd(d: dict) -> float:
+    total = 0.0
+    for u in d.get("usage") or []:
+        m = next((v for k, v in PRICES.items() if str(u.get("model", "")).startswith(k)), (4.0, 20.0, 0.20))
+        total += (u.get("in", 0) * m[0] + u.get("out", 0) * m[1] + u.get("cache_read", 0) * m[2]) / 1e6
+    return total
+
+
+_STAGE_OF = {"open": "negotiating", "agreed": "agreed", "walked": "declined"}
+
+
 def public(d: dict) -> dict:
-    return {k: v for k, v in d.items() if k not in ("usage",)}
+    out = {k: v for k, v in d.items() if k != "usage" and not k.startswith("_")}
+    out.setdefault("stage", _STAGE_OF.get(d.get("status"), "negotiating"))  # §7 fields for pre-campaign deals
+    out.setdefault("internal", [])
+    out["cost"] = {"usd": round(cost_usd(d), 4)}  # additive: Claude spend on this deal
+    return out

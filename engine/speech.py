@@ -128,11 +128,13 @@ def _ltas(x: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     return f, p
 
 
-def eq_match(new: np.ndarray, ref: np.ndarray, sr: int, max_db: float = 9.0) -> tuple[np.ndarray, dict]:
-    """Shape `new` (n,) toward the smoothed long-term spectrum of `ref`. Linear-phase FIR."""
+def eq_match(new: np.ndarray, ref: np.ndarray, sr: int, max_db: float = 9.0,
+             profile: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
+    """Shape `new` (n,) toward the smoothed long-term spectrum of `ref`. Linear-phase FIR. `profile`: audio whose
+    spectrum stands for `new` (e.g. all takes of a single word, which alone is too short for a stable LTAS)."""
     from scipy.signal import fftconvolve, firwin2
     f, pr = _ltas(ref, sr)
-    _, pn = _ltas(new, sr)
+    _, pn = _ltas(profile if profile is not None else new, sr)
     g = 10 * np.log10((pr + 1e-14) / (pn + 1e-14))
     g -= np.median(g[(f > 300) & (f < 3000)])  # level is matched separately (LUFS)
     sm = np.empty_like(g)
@@ -304,6 +306,96 @@ def room_match(new: np.ndarray, ref: np.ndarray, sr: int, wet: float | None = No
     return y.astype(np.float32), info
 
 
+def hf_bursts(x: np.ndarray, sr: int, a: float | None = None, b: float | None = None, thr: float = 12.0,
+              win: float = 0.005, ctx: float = 0.02, min_db: float = -70.0) -> list[dict]:
+    """Clicks: 5 ms windows whose >6 kHz level is >= thr dB above the median of their +-20 ms neighbourhood
+    (the two adjacent windows excluded), inside [a, b] (seconds, default: whole signal)."""
+    from scipy.signal import butter, sosfiltfilt
+    x = np.asarray(x, np.float64)
+    x = x.mean(1) if x.ndim > 1 else x
+    if len(x) < int(0.06 * sr):
+        return []
+    h = sosfiltfilt(butter(6, 6000, "hp", fs=sr, output="sos"), x)
+    k, hop = int(round(ctx / win)), int(win * sr)
+    nw = len(h) // hop
+    lv = 20 * np.log10(np.sqrt((h[: nw * hop].reshape(nw, hop) ** 2).mean(1)) + 1e-12)
+    a = 0.0 if a is None else a
+    b = len(x) / sr if b is None else b
+    out = []
+    for i in range(k, nw - k):
+        t = i * win
+        if not (a <= t <= b - win) or lv[i] < min_db:
+            continue
+        nb = np.r_[lv[i - k:i - 1], lv[i + 2:i + k + 1]]
+        ex = lv[i] - float(np.median(nb))
+        if ex >= thr:
+            out.append({"t": round(t, 4), "hf_db": round(float(lv[i]), 1), "excess_db": round(float(ex), 1),
+                        "nb_db": round(float(np.median(nb)), 1)})
+    return out
+
+
+def declick(x: np.ndarray, sr: int, clicks: list[dict], win: float = 0.005) -> np.ndarray:
+    """Pull each click's >6 kHz band down to its neighbourhood level (Hann-windowed), leaving the vowel alone."""
+    from scipy.signal import butter, sosfiltfilt
+    if not clicks:
+        return x
+    y = np.asarray(x, np.float64).copy()
+    h = sosfiltfilt(butter(6, 6000, "hp", fs=sr, output="sos"), y, axis=0)
+    for c in clicks:
+        i0, i1 = max(0, int((c["t"] - 0.003) * sr)), min(len(y), int((c["t"] + win + 0.003) * sr))
+        g = 10 ** (-(c["excess_db"]) / 20)
+        wdw = np.hanning(i1 - i0 + 2)[1:-1]
+        wdw = wdw[:, None] if y.ndim > 1 else wdw
+        y[i0:i1] -= wdw * (1 - g) * h[i0:i1]
+    return y.astype(np.asarray(x).dtype)
+
+
+def room_tone(ref: np.ndarray, sr: int, n_out: int, seed: int = 0, nper: int = 2048, q: float = 10.0) -> tuple[np.ndarray, dict]:
+    """Synthetic room tone matching the quietest frames (q-th percentile) of `ref` (the separated vocal stem, which
+    is where demucs puts the room's noise floor): per-channel spectrum, level, and L/R coherence. (n_out, ch)."""
+    from scipy.signal import stft, istft
+    ref = np.asarray(ref, np.float64)
+    ref = ref[:, None] if ref.ndim == 1 else ref
+    ch = ref.shape[1]
+    hop = nper // 4
+    m = ref.mean(1)
+    nfr = max(1, (len(m) - nper) // hop)
+    e = np.array([np.mean(m[i * hop: i * hop + nper] ** 2) for i in range(nfr)])
+    valid = e > 1e-14
+    quiet = valid & (e <= np.percentile(e[valid], q))
+    qi = np.where(quiet)[0]
+    samp = np.concatenate([ref[i * hop: i * hop + nper] for i in qi], 0)
+    lvl = np.sqrt((samp ** 2).mean(0) + 1e-20)
+    coh = float(np.corrcoef(samp[:, 0], samp[:, -1])[0, 1]) if ch > 1 else 1.0
+    rng = np.random.default_rng(seed)
+    L = n_out + 2 * nper
+    base = rng.standard_normal(L)
+    bed = np.zeros((n_out, ch))
+    for c in range(ch):
+        _, _, X = stft(ref[:, c], sr, nperseg=nper, noverlap=nper - hop, boundary=None, padded=False)
+        # quietest frames, per-bin MEDIAN power (x1/ln2 = mean of an exponential distribution): a per-bin mean
+        # lets one low-level fricative/breath among them dominate the HF (+20 dB above 6 kHz, measured); minimum
+        # statistics over all frames overestimate the LF (voice harmonics are present most of the time).
+        # Checked on selly-outro: total and >6 kHz share within 1-2 dB of the real pause at 30.62-30.86
+        P = np.median(np.abs(X[:, :nfr][:, quiet[: min(nfr, X.shape[1])]]) ** 2, axis=1) / np.log(2)
+        nz = base if (coh > 0.9 or c == 0) else rng.standard_normal(L)
+        _, _, N = stft(nz, sr, nperseg=nper, noverlap=nper - hop)
+        Y = N * np.sqrt(P / ((np.abs(N) ** 2).mean(1) + 1e-30))[:, None]
+        _, y = istft(Y, sr, nperseg=nper, noverlap=nper - hop)
+        bed[:, c] = y[nper: nper + n_out]
+    rms = np.sqrt((bed ** 2).mean(0) + 1e-20)
+    return bed.astype(np.float32), {"bed_db": [round(float(20 * np.log10(v)), 1) for v in rms],
+                                    "quiet_frames_db": [round(float(20 * np.log10(v)), 1) for v in lvl],
+                                    "lr_coherence": round(coh, 3)}
+
+
+def _bed_mix(mix, voc, placed, w, bed):
+    """Crossfade the voice only: the original stem (voice + its room tone) fades out with w, the new voice fades in
+    with w, and the synthetic room tone fades in power-complementary (wb^2 + (1-w)^2 = 1), so the floor never dips."""
+    wb = np.sqrt(np.clip(1 - (1 - w) ** 2, 0, 1)) * (w > 0)
+    return mix - w * voc + w * placed + wb * bed, voc - w * voc + w * placed + wb * bed
+
+
 def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Path, *, ctx: float = 3.0,
                 xf: float = 0.03, room: float | None = None, progress: Progress = _noop) -> dict:
     """Steps 1-3. Writes mix_out.wav (full length), voc_out.wav (vocals-only, full length), audio.json."""
@@ -342,6 +434,24 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
     nd = len(new) / sr
     lead = 0.02
     v0 = max(v0, cut_l + xf / 2 + lead)
+    # never start the new voice within 100 ms of the previous original word (a 40 ms gap sounds cut)
+    gw = word_gaps(voc, sr, start, end)
+    prev_end = gw["prev_end"] if gw["prev_end"] < start + 0.05 else None
+    prev_pause = None
+    if prev_end is not None:
+        v0 = max(v0, prev_end + 0.10)
+        if gw["gap_l"] < 0.15:  # no real pause before the line: tell the caller where the previous one is
+            tt, dd = env_db(voc, sr, hop=0.005, win=0.02)
+            pk = float(dd[(tt >= start) & (tt <= end)].max())
+            quiet_ = dd < pk - 20
+            k = int(np.searchsorted(tt, prev_end))
+            run_ = 0
+            while k > 0:
+                run_ = run_ + 1 if quiet_[k] else 0
+                if run_ * 0.005 >= 0.15:
+                    prev_pause = float(tt[k + run_ - 1])
+                    break
+                k -= 1
     avail = (cut_r - xf / 2 - 0.01) - v0
     span = v1 - v0
     target = nd
@@ -397,8 +507,10 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
     wl = _ramp(n, (cut_l - xf / 2) * sr, (cut_l + xf / 2) * sr)
     wr = 1 - _ramp(n, (cut_r - xf / 2) * sr, (cut_r + xf / 2) * sr)
     w = (wl * wr)[:, None]
-    out = mix - w * voc + w * placed
-    voc_out = voc - w * voc + w * placed
+    b0, b1 = max(0, int((cut_l - xf) * sr)), min(n, int((cut_r + xf) * sr))
+    bed = np.zeros_like(mix)
+    bed[b0:b1], bed_info = room_tone(voc[w0:w1], sr, b1 - b0, seed=b0)
+    out, voc_out = _bed_mix(mix, voc, placed, w, bed)
     # the source master already peaks at 0 dBFS elsewhere: never rescale the whole track, only soft-limit the
     # new samples inside the replaced region if they would clip
     region = w[:, 0] > 0
@@ -421,7 +533,8 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
         "gain_db": round(gain_db, 2), "channel_balance": [round(float(x), 3) for x in bal],
         "bg_under_line_db": round(20 * np.log10(bg_speech), 1),
         "voc_level_db": round(20 * np.log10(float(np.sqrt((ref ** 2).mean() + 1e-12))), 1),
-        "peak_new_region": round(peak, 3), "xfade_ms": xf * 1000, "room": room_info,
+        "peak_new_region": round(peak, 3), "xfade_ms": xf * 1000, "room": room_info, "room_tone_bed": bed_info,
+        "prev_word_end": prev_end, "prev_pause_end": prev_pause,
         "source_cutoff_hz": round(fc) if fc else None, "dynamics": dyn,
     }
     if len(pauses) > sr // 4:
@@ -429,6 +542,310 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
     (work / "audio.json").write_text(json.dumps(meta, indent=1))
     _log(progress, 0.3, "voice", f"EQ {bands}; loudness {l_new:.1f} -> {l_ref:.1f} LUFS; "
                                 f"bg under line {meta['bg_under_line_db']} dB vs pauses {meta.get('bg_in_pauses_db')} dB")
+    return meta
+
+
+# ------------------------------------------------------------------ word mode (replace single words)
+
+def f0_track(x: np.ndarray, sr: int, fmin: float = 70.0, fmax: float = 400.0, hop: float = 0.01,
+             win: float = 0.04, thr: float = 0.15) -> tuple[np.ndarray, np.ndarray]:
+    """YIN pitch track (Hz, NaN where unvoiced) of a mono/stereo signal. Returns (t, f0)."""
+    from scipy.signal import resample_poly
+    m = (x.mean(1) if x.ndim == 2 else x).astype(np.float64)
+    s_ = 16000
+    m = resample_poly(m, s_, sr)
+    N, Hh, tmin, tmax = int(win * s_), int(hop * s_), int(s_ / fmax), int(s_ / fmin)
+    nfft = 1 << int(np.ceil(np.log2(N + tmax + 1)))
+    ts, f0 = [], []
+    for i in range(0, max(0, len(m) - N - tmax), Hh):
+        fr = m[i:i + N + tmax]
+        a = fr[:N]
+        if np.sqrt((a ** 2).mean()) < 1e-4:
+            ts.append((i + N / 2) / s_)
+            f0.append(np.nan)
+            continue
+        r = np.fft.irfft(np.fft.rfft(a, nfft).conj() * np.fft.rfft(fr, nfft), nfft)[:tmax + 1]
+        c = np.cumsum(fr ** 2)
+        e_tau = c[np.arange(tmax + 1) + N - 1] - np.r_[0, c[:tmax]]
+        d = (a ** 2).sum() + e_tau - 2 * r
+        d[0] = 0
+        cm = d[1:] * np.arange(1, tmax + 1) / np.maximum(np.cumsum(d[1:]), 1e-12)
+        cm = np.r_[1.0, cm]
+        cand = np.where(cm[tmin:tmax] < thr)[0]
+        if not len(cand):
+            ts.append((i + N / 2) / s_)
+            f0.append(np.nan)
+            continue
+        tau = tmin + cand[0]
+        while tau + 1 < tmax and cm[tau + 1] < cm[tau]:
+            tau += 1
+        if 1 <= tau < tmax:
+            a_, b_, c_ = cm[tau - 1], cm[tau], cm[tau + 1]
+            den = a_ - 2 * b_ + c_
+            tau = tau + (0.5 * (a_ - c_) / den if abs(den) > 1e-12 else 0.0)
+        ts.append((i + N / 2) / s_)
+        f0.append(s_ / tau)
+    return np.array(ts), np.array(f0)
+
+
+def _st(hz: float) -> float:
+    return float(12 * np.log2(hz / 100.0)) if hz and np.isfinite(hz) else float("nan")
+
+
+def f0_edges(x: np.ndarray, sr: int, a: float, b: float, ctx_win: float = 0.12, offset: float = 0.0) -> tuple[float, float]:
+    """Median F0 (Hz) of the first and of the last `ctx_win` seconds of voiced (pitched) frames in [a, b]."""
+    i0, i1 = max(0, int((a - offset - 0.03) * sr)), int((b - offset + 0.03) * sr)
+    if i1 - i0 < int(0.08 * sr):
+        return float("nan"), float("nan")
+    t, f = f0_track(x[i0:i1], sr, thr=0.25)
+    t = t + (i0 / sr + offset)
+    ok = (t >= a) & (t <= b) & np.isfinite(f)
+    v = f[ok]
+    k = max(3, int(round(ctx_win / 0.01)))
+    if len(v) < 3:
+        return float("nan"), float("nan")
+    return float(np.median(v[:k])), float(np.median(v[-k:]))
+
+
+def word_gaps(voc: np.ndarray, sr: int, start: float, end: float, margin_db: float = 4.0) -> dict:
+    """Original word [start, end] (transcript times) refined on the vocal stem. Words are often co-articulated (no
+    silence between them), so each boundary is the envelope minimum near the transcript time, and the "gap" is the
+    run of frames within `margin_db` of that minimum. Returns the word's onset/offset, the previous word's end and
+    the next word's start (cuts may only go inside the gaps)."""
+    t, d = env_db(voc, sr, hop=0.002, win=0.02)
+
+    peak = float(d[(t >= start) & (t <= end)].max())
+
+    def run(a, b):
+        sel = np.where((t >= a) & (t <= b))[0]
+        im = int(sel[np.argmin(d[sel])])
+        # a real pause drops >20 dB under the word's peak: the gap is everything below that; words that run
+        # together only dip: the gap is the dip (+margin)
+        thr = peak - 20.0 if float(d[im]) < peak - 20.0 else float(d[im]) + margin_db
+        lo = hi = im
+        lim = int(0.6 / 0.002)
+        while lo > 0 and d[lo - 1] < thr and im - lo < lim:
+            lo -= 1
+        while hi < len(d) - 1 and d[hi + 1] < thr and hi - im < lim:
+            hi += 1
+        return lo, hi, float(d[im])
+
+    l0, l1, dl = run(start - 0.10, start + 0.02)
+    r0, r1, dr = run(end - 0.05, end + 0.25)
+    return {"prev_end": float(t[l0]), "w_on": float(t[l1]), "w_off": float(t[r0]), "next_on": float(t[r1]),
+            "gap_l": float(t[l1] - t[l0]), "gap_r": float(t[r1] - t[r0]), "gap_db": [round(dl, 1), round(dr, 1)]}
+
+
+def build_audio_words(video: Path, start: float, end: float, takes: list[Path], work: Path, *, ctx: float = 3.0,
+                      xf: float = 0.015, room: float | None = None, max_stretch: float = 0.05, ctx_win: float = 0.12,
+                      pitch_match: bool = True, max_shift: float = 3.0, span: tuple[float, float] | None = None,
+                      progress: Progress = _noop) -> dict:
+    """Word-level splice: replace only the original word(s) [start, end]. Picks the take whose F0 at its start/end
+    best continues the neighbouring original words, places its onset on the original onset (<= 5% stretch), cuts
+    only inside the inter-word gaps with short crossfades. Writes mix_out.wav, voc_out.wav, audio.json."""
+    info = probe(video)
+    sr = info.get("a_sample_rate") or 44100
+    ch = info.get("a_channels") or 2
+    mix = decode_audio(video, sr, ch)
+    n = len(mix)
+    w0, w1 = max(0, int((start - ctx) * sr)), min(n, int((end + ctx) * sr))
+    _log(progress, 0.05, "separate", f"demucs vocals for {w0 / sr:.2f}-{w1 / sr:.2f}s")
+    voc = np.zeros_like(mix)
+    voc[w0:w1] = separate_vocals(mix[w0:w1], sr, work / f"vocals_{w0}_{w1}.wav", progress)
+    g = word_gaps(voc, sr, start, end)
+    w_on, w_off, prev_end, next_on = g["w_on"], g["w_off"], g["prev_end"], g["next_on"]
+    # left cut: quietest point of the original vocals in the gap before the word
+    t, d = env_db(voc, sr, hop=0.001, win=0.01)
+    warn = []
+
+    def quiet(a, b):
+        sel = (t >= a) & (t <= b)
+        return float(t[sel][np.argmin(d[sel])]) if sel.any() else None
+
+    xf_l = float(np.clip(0.8 * g["gap_l"], 0.006, xf))
+    cut_l = quiet(prev_end + xf_l / 2, w_on - xf_l / 2 - 0.002)
+    if cut_l is None:
+        cut_l, xf_l = w_on - 0.004, 0.006
+        warn.append(f"no gap before the word ({g['gap_l'] * 1000:.0f} ms): cut 4 ms before its onset")
+    if span is not None:
+        cut_l = max(cut_l, span[0] + xf_l / 2)
+    # where the new word becomes audible: words that run together (gap < 60 ms, e.g. "la Rider") have no pause,
+    # so the new word starts at the crossfade centre and the two voices overlap there (no hole between them);
+    # after a real pause, at the original word's audible onset (first 2 ms frame within 20 dB of its peak)
+    if g["gap_l"] < 0.06:
+        on_target, onset_rule = cut_l, "coarticulated: at the left crossfade centre"
+    else:
+        sel_w = (t >= w_on - 0.01) & (t <= w_off)
+        pk_w = float(d[sel_w].max())
+        on_target = float(t[sel_w][np.argmax(d[sel_w] >= pk_w - 20)])
+        onset_rule = "after a pause: at the original word's audible onset"
+    D0 = w_off - on_target
+    vm = voc.mean(1)
+    # pitch context: last voiced 120 ms of the previous word, first of the next one, the original word's own edges
+    f_prev = f0_edges(vm, sr, prev_end - 0.3, prev_end, ctx_win)[1]
+    f_next = f0_edges(vm, sr, next_on, next_on + 0.35, ctx_win)[0]
+    f_wa, f_wb = f0_edges(vm, sr, w_on, w_off, ctx_win)
+
+    rows, clips = [], []
+    for p in takes:
+        y = decode_audio(Path(p), sr, 1)[:, 0]
+        y = y - float(y.mean())
+        a, b = _voiced_bounds(y, sr, rel_db=40)
+        s0_ = max(0, int((a - 0.02) * sr))
+        seg = _edge_fade(y[s0_: int((b + 0.06) * sr)], sr, 0.005, 0.02)
+        clicks = hf_bursts(seg, sr, a - s0_ / sr + 0.005, b - s0_ / sr)
+        L = b - a
+        need = D0 / max(L, 1e-3)
+        r = float(np.clip(need, 1 - max_stretch, 1 + max_stretch))
+        fa, fb = f0_edges(y, sr, a, b, ctx_win)
+        d_s, d_e = _st(fa) - _st(f_prev), _st(fb) - _st(f_next)
+        # vs the original word at the same spot: Selly's own joins are the natural target (e.g. a stressed brand
+        # name rises over "la"); a global offset is corrected afterwards, the contour shape is not
+        o_s, o_e = _st(fa) - _st(f_wa), _st(fb) - _st(f_wb)
+        shape = abs(o_e - o_s) if np.isfinite(o_s) and np.isfinite(o_e) else 6.0
+        offset = abs(0.5 * (o_s + o_e)) if np.isfinite(o_s) and np.isfinite(o_e) else 6.0
+        gap_after = next_on - (w_on + L * r)
+        dur_pen = 20 * max(0.0, abs(np.log(need)) - np.log(1 + max_stretch))
+        gap_pen = 10 * max(0.0, 0.6 * g["gap_r"] - gap_after) if g["gap_r"] > 0.1 else 0.0
+        score = shape + 0.3 * offset + dur_pen + gap_pen + 10.0 * len(clicks)  # a click in the take: reject
+        rows.append({"take": str(p), "dur": round(L, 3), "stretch_needed": round(need, 3), "stretch": round(r, 3),
+                     "clicks": clicks,
+                     "f0_start_hz": round(fa, 1), "f0_end_hz": round(fb, 1), "d_start_st": round(d_s, 2),
+                     "d_end_st": round(d_e, 2), "d_vs_orig_word_st": [round(o_s, 2), round(o_e, 2)],
+                     "f0_hz": [fa, fb],
+                     "gap_after": round(gap_after, 3), "score": round(score, 2)})
+        clips.append(seg)
+    best = int(np.argmin([r_["score"] for r_ in rows]))
+    for i, r_ in enumerate(rows):
+        _log(progress, 0.12, "voice", f"take {Path(r_['take']).name}: {r_['dur']:.2f}s (x{r_['stretch_needed']:.2f}), "
+                                     f"pitch vs neighbours {r_['d_start_st']:+.1f}/{r_['d_end_st']:+.1f} st, vs original "
+                                     f"word {r_['d_vs_orig_word_st'][0]:+.1f}/{r_['d_vs_orig_word_st'][1]:+.1f} st, "
+                                     f"{len(r_['clicks'])} click(s), "
+                                     f"score {r_['score']:.2f}{'  <- chosen' if i == best else ''}")
+    ch_row, new = rows[best], clips[best]
+    r = ch_row["stretch"]
+    fa, fb = ch_row.pop("f0_hz")
+    for r_ in rows:
+        r_.pop("f0_hz", None)
+    # pitch: one constant, formant-preserving shift towards the original word's register (the take was picked for
+    # its contour shape). Not a per-sample shift curve: pedalboard/Rubber Band then jumps between processing blocks
+    # (sample steps of 0.4 = audible clicks inside the vowel)
+    shift = 0.0
+    if pitch_match and all(np.isfinite(_st(v)) for v in (fa, fb, f_wa, f_wb)):
+        shift = float(np.clip(0.5 * ((_st(f_wa) - _st(fa)) + (_st(f_wb) - _st(fb))), -max_shift, max_shift))
+        shift = shift if abs(shift) >= 0.3 else 0.0
+    if abs(r - 1) > 0.005 or shift:
+        import pedalboard
+        new = pedalboard.time_stretch(new[None].astype(np.float32), sr, stretch_factor=1 / r,
+                                      pitch_shift_in_semitones=shift, high_quality=True, preserve_formants=True)[0]
+
+    # tone: EQ (profile = all takes, a single word is too short), band limit, dynamics vs the original word
+    ref = voc[int((w_on - 1.5) * sr): int((next_on + 1.5) * sr)]
+    gapz = np.zeros(int(0.25 * sr), np.float32)
+    profile = np.concatenate([np.r_[c, gapz] for c in clips])
+    new, bands = eq_match(new, ref, sr, profile=profile)
+    fc = source_cutoff(mix[w0:w1], sr)
+    if fc:
+        new = _lowpass(new, sr, fc)
+    word_ref = voc[int(w_on * sr): int(w_off * sr)]
+    dyn = match_dynamics(new, word_ref, sr)[1] if D0 >= 0.2 else {"skipped": "word too short"}
+    if D0 >= 0.2:
+        new = match_dynamics(new, word_ref, sr)[0]
+    room_info = {"wet": 0.0}
+    if room is None or room > 0:
+        prof_eq, _ = eq_match(profile, ref, sr, profile=profile)
+        _, est = room_match(prof_eq, ref, sr, wet=room)  # tails measured on all takes (several word ends)
+        wet = est.get("wet", 0.0)
+        if wet > 0:
+            dry_len = len(new)
+            new, room_info = room_match(new, ref, sr, wet=wet)
+            room_info.update({k: est[k] for k in ("tail_ref_db", "tail_new_db") if k in est})
+            new = new[: dry_len + int(0.2 * sr)]
+        else:
+            room_info = est
+    new = _edge_fade(new, sr, 0.003, 0.03)
+    na0, nb0 = _voiced_bounds(new, sr, rel_db=40)
+    post_clicks = hf_bursts(new, sr, na0 + 0.005, nb0)
+    if post_clicks:
+        new = declick(new, sr, post_clicks)
+        warn.append(f"de-clicked {len(post_clicks)} HF burst(s) after processing at "
+                    + ", ".join(f"{c['t'] - na0:.3f}s" for c in post_clicks) + " into the word")
+    # level: RMS over the voiced span of each word (LUFS is meaningless on 0.3 s)
+    na0, nb0 = _voiced_bounds(new, sr, rel_db=30)
+    rms_new = float(np.sqrt((new[int(na0 * sr): int(nb0 * sr)].astype(np.float64) ** 2).mean() + 1e-12))
+    rms_old = float(np.sqrt((word_ref.astype(np.float64) ** 2).mean() + 1e-12))
+    gain_db = float(np.clip(20 * np.log10(rms_old / rms_new), -18, 18))
+    new = new * 10 ** (gain_db / 20)
+    rms_ch = np.sqrt((word_ref.astype(np.float64) ** 2).mean(0) + 1e-12)
+    bal = rms_ch / rms_ch.mean()
+    new_st = new[:, None] * bal[None, :].astype(np.float32)
+
+    # placement: the new word's audible onset (first 2 ms frame within 20 dB of its peak) on the target
+    na, nb = _voiced_bounds(new, sr, rel_db=40)
+    te, de = env_db(new.astype(np.float64), sr, hop=0.002, win=0.01)
+    na_aud = float(te[np.argmax(de >= de.max() - 20)])
+    off0 = on_target - na_aud
+    i0 = int(round(off0 * sr))
+    new_on, new_off = off0 + na, off0 + nb
+    placed = np.zeros_like(mix)
+    placed[max(0, i0): i0 + len(new_st)] = new_st[max(0, -i0): n - i0]
+    # right cut: as early as possible once both the new word and the old word's decay are down at the pause
+    # floor, so the rest of the pause (room, breath) is Selly's own
+    lo_r = max(new_off + 0.05, w_off + 0.02)
+    xf_r = float(np.clip(0.5 * (next_on - lo_r), 0.006, xf))
+    sel = (t >= lo_r) & (t <= next_on - xf_r / 2 - 0.01)
+    cut_r = None
+    if sel.any():
+        floor = float(np.percentile(d[sel], 20))
+        below = np.where(sel & (d < floor + 6.0))[0]
+        cut_r = float(t[below[0]]) + xf_r / 2 if len(below) else quiet(lo_r, next_on - xf_r / 2 - 0.01)
+    if cut_r is None:
+        cut_r, xf_r = next_on - 0.006, 0.006
+        warn.append("new word runs into the next one: cut 6 ms before it")
+    if span is not None:  # the caller's gap-to-gap span: every change stays inside it
+        cut_r = min(cut_r, span[1] - xf_r / 2)
+        if new_off > span[1] - 0.05:
+            warn.append(f"new word ends {new_off:.3f}s, later than span end - 50 ms ({span[1] - 0.05:.3f}s)")
+    wl = _ramp(n, (cut_l - xf_l / 2) * sr, (cut_l + xf_l / 2) * sr)
+    wr = 1 - _ramp(n, (cut_r - xf_r / 2) * sr, (cut_r + xf_r / 2) * sr)
+    w = (wl * wr)[:, None]
+    # room tone: the vocal stem carries the room's floor; the clean take does not -> continuous synthetic bed
+    b0, b1 = max(0, int((cut_l - xf_l) * sr)), min(n, int((cut_r + xf_r) * sr))
+    bed = np.zeros_like(mix)
+    bed[b0:b1], bed_info = room_tone(voc[w0:w1], sr, b1 - b0, seed=b0)
+    out, voc_out = _bed_mix(mix, voc, placed, w, bed)
+    region = w[:, 0] > 0
+    peak = float(np.abs(out[region]).max()) if region.any() else 0.0
+    if peak > 0.98:
+        seg_ = out[region]
+        out[region] = np.where(np.abs(seg_) > 0.9, np.sign(seg_) * (0.9 + 0.1 * np.tanh((np.abs(seg_) - 0.9) / 0.1)), seg_)
+    sf.write(work / "mix_out.wav", out.astype(np.float32), sr, subtype="FLOAT")
+    sf.write(work / "voc_out.wav", voc_out.astype(np.float32), sr, subtype="FLOAT")
+    out_clicks = hf_bursts(out, sr, cut_l - 0.03, cut_r + 0.03)
+    if out_clicks:
+        warn.append(f"HF bursts in the output around the word: {[c['t'] for c in out_clicks]}")
+    # measured joins on the result (what the listener hears)
+    vo = voc_out.mean(1)
+    na_, nb_ = f0_edges(vo, sr, new_on, new_off, ctx_win)
+    joins = {"start_st": round(_st(na_) - _st(f_prev), 2), "end_st": round(_st(nb_) - _st(f_next), 2),
+             "orig_start_st": round(_st(f_wa) - _st(f_prev), 2), "orig_end_st": round(_st(f_wb) - _st(f_next), 2)}
+    meta = {"mode": "words", "sr": sr, "channels": ch, "start": start, "end": end, **g,
+            "cut_l": cut_l, "cut_r": cut_r, "xfade_ms": [round(xf_l * 1000, 1), round(xf_r * 1000, 1)],
+            "new_on": new_on, "new_off": new_off, "gap_after_new": round(next_on - new_off, 3),
+            "orig_speech": [w_on, w_off], "take": ch_row["take"], "takes": rows, "stretch": r,
+            "pitch_shift_st": round(shift, 2), "onset_target": round(on_target, 4), "onset_rule": onset_rule,
+            "post_clicks": post_clicks, "output_clicks": out_clicks, "room_tone_bed": bed_info,
+            "f0_context_hz": {"prev_end": round(f_prev, 1), "next_start": round(f_next, 1),
+                              "orig_word": [round(f_wa, 1), round(f_wb, 1)]},
+            "pitch_join_st": joins, "eq_db": bands, "source_cutoff_hz": round(fc) if fc else None,
+            "dynamics": dyn, "room": room_info, "gain_db": round(gain_db, 2),
+            "channel_balance": [round(float(x), 3) for x in bal], "peak_new_region": round(peak, 3), "warnings": warn,
+            "new_dur_out": round(new_off - new_on, 3)}
+    (work / "audio.json").write_text(json.dumps(meta, indent=1))
+    _log(progress, 0.3, "voice", f"word {Path(ch_row['take']).name} at {new_on:.3f}-{new_off:.3f}s (orig {w_on:.3f}-"
+                                f"{w_off:.3f}), cuts {cut_l:.3f}/{cut_r:.3f}s, gap to next word {next_on - new_off:.3f}s "
+                                f"(orig {g['gap_r']:.3f}), pitch joins {joins['start_st']:+.1f}/{joins['end_st']:+.1f} st "
+                                f"(original word {joins['orig_start_st']:+.1f}/{joins['orig_end_st']:+.1f})")
     return meta
 
 
@@ -665,7 +1082,9 @@ def restore_detail(srcs: list[np.ndarray], ress: list[np.ndarray], lms_s: list, 
       one), pasted with a wider band (< sigma_mole) so they keep their full contrast
     srcs/ress: uint8 RGB crops (same size); offsets: per-frame RGB color offset added to the result first.
     Returns (uint8 outputs, stats)."""
-    off = (lambda i: offsets[i][None, None, :].astype(np.float32)) if offsets is not None else (lambda i: 0.0)
+    # offsets: per-frame RGB offset (3,) or a full correction field (H, W, 3)
+    off = ((lambda i: np.asarray(offsets[i], np.float32).reshape((-1, 3))[None] if np.ndim(offsets[i]) == 1
+            else np.asarray(offsets[i], np.float32)) if offsets is not None else (lambda i: 0.0))
     res_f = lambda i: np.clip(ress[i].astype(np.float32) + off(i), 0, 255)  # noqa: E731
     n = len(srcs)
     H, W = srcs[0].shape[:2]
@@ -832,13 +1251,18 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
                    work_dir: Path | None = None, progress: Progress | None = None, model: str | None = None,
                    pad: float = 0.4, crf: float | None = None, room: float | None = None, qa_dir: Path | None = None,
                    detail: bool = True, face_source: Path | None = None, keyframe: float | None = None,
-                   keyframe_dir: Path | None = None):
+                   keyframe_dir: Path | None = None, mode: str = "sentence", word_pad: float = 0.25,
+                   ramp_frames: int = 4, span: tuple[float, float] | None = None):
     """Returns `out`; with `keyframe` (seconds) it only composites around that frame and returns
     {"before", "after", "t"} mouth-crop JPGs in keyframe_dir (no encode). `face_source` (default: video) is the
     video whose face pixels are sent to lip sync: pass the pristine project source so preview and render share
-    the cached lip-sync result."""
+    the cached lip-sync result.
+    mode="words": replace only the word(s) [start, end] (transcript times); `new_audio` may be a list of takes
+    (best pitch/duration fit is chosen); lip sync covers the new word +- `word_pad` s and blends in/out over
+    `ramp_frames` frames where the synced and source mouth shapes agree best."""
     progress = progress or _noop
-    video, new_audio, out = Path(video), Path(new_audio), Path(out)
+    takes = [Path(x) for x in new_audio] if isinstance(new_audio, (list, tuple)) else [Path(new_audio)]
+    video, new_audio, out = Path(video), takes[0], Path(out)
     work = Path(work_dir) if work_dir else out.parent / f"{out.stem}_work"
     work.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -846,7 +1270,11 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     W, H, fps = info["width"], info["height"], info["fps"]
     t_start = time.time()
 
-    am = build_audio(video, start, end, new_audio, work, room=room, progress=progress)
+    if mode == "words":
+        am = build_audio_words(video, start, end, takes, work, room=room, span=span, progress=progress)
+        new_audio = Path(am["take"])
+    else:
+        am = build_audio(video, start, end, new_audio, work, room=room, progress=progress)
     mix_wav = work / "mix_out.wav"
     qa: dict = {"audio": am}
 
@@ -862,8 +1290,13 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
 
     # ---- 4. crop + lip sync
     cut_l, cut_r = am["cut_l"], am["cut_r"]
-    f0 = max(0, int(np.floor((cut_l - pad) * fps)))
-    f1 = min(info["nb_frames"], int(np.ceil((cut_r + pad) * fps)))
+    if mode == "words":  # only the changed word +- word_pad
+        pad = word_pad
+        f0 = max(0, int(np.floor((am["new_on"] - word_pad) * fps)))
+        f1 = min(info["nb_frames"], int(np.ceil((max(am["new_off"], am["w_off"]) + word_pad) * fps)))
+    else:
+        f0 = max(0, int(np.floor((cut_l - pad) * fps)))
+        f1 = min(info["nb_frames"], int(np.ceil((cut_r + pad) * fps)))
     nF = f1 - f0
     _log(progress, 0.32, "face", f"tracking face in frames {f0}-{f1}")
     fsrc = Path(face_source) if face_source else video
@@ -904,7 +1337,7 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     # key on deterministic inputs only (pristine crop pixels, the new line's file, the slot), never on separated
     # audio samples, so preview and render (and re-renders) share one fal result
     h.update(_sha_file(new_audio).encode())
-    h.update(f"{start:.3f}:{end:.3f}:{f0}:{nF}:{pad}".encode())
+    h.update(f"{start:.3f}:{end:.3f}:{f0}:{nF}:{pad}".encode() + (b":words" if mode == "words" else b""))
     key = h.hexdigest()[:16]
     _log(progress, 0.38, "lipsync", f"crop {cw}x{chh} at ({cx0},{cy0}), {nF} frames, face {fw:.0f}px")
     raw_mp4, used = run_lipsync(crop_mp4, voc_win, work / "lipsync_raw.mp4", key, model, progress)
@@ -928,19 +1361,25 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     else:
         frames = [(Y.copy(), U.copy(), V.copy()) for Y, U, V in iter_yuv(video, W, H, start_frame=f0, n_frames=nF)]
     t_fr = (f0 + np.arange(nF) + 0.5) / fps
-    ramp_t = 0.06
-    a_t = (np.clip((t_fr - (cut_l - ramp_t)) / (2 * ramp_t), 0, 1) * np.clip(((cut_r + ramp_t) - t_fr) / (2 * ramp_t), 0, 1))
-    a_t = 0.5 - 0.5 * np.cos(np.pi * a_t)
+    lm_res = {i: face_landmarks(res[idx[i]]) for i in sel}
+    blend_qa: dict = {}
+    if mode == "words" and keyframe is None:
+        a_t, blend_qa = _word_blend(lms, lm_res, fw, cx0, cy0, f0, fps, nF, am, ramp_frames)
+    elif mode == "words":
+        a_t = np.ones(nF)
+    else:
+        ramp_t = 0.06
+        a_t = (np.clip((t_fr - (cut_l - ramp_t)) / (2 * ramp_t), 0, 1) * np.clip(((cut_r + ramp_t) - t_fr) / (2 * ramp_t), 0, 1))
+        a_t = 0.5 - 0.5 * np.cos(np.pi * a_t)
     rng = np.random.default_rng(7)
     comp: dict = {}
     offs, stats = {}, []
-    masks, lm_res = {}, {}
+    masks = {}
     for i in sel:
         src = rgbs[i][cy0:cy1, cx0:cx1]
         rr = res[idx[i]]
         lm_s = _shift(lms[i], cx0, cy0)
-        lm_r = face_landmarks(rr)
-        lm_res[i] = lm_r
+        lm_r = lm_res[i]
         nose = (lm_s or lm_r or {}).get("nose")
         y_top = float(nose[:, 1].max()) - 0.02 * fw if nose is not None else 0.0
         A = lower_face_mask((chh, cw), [lm_s, lm_r], fw, y_top) * float(a_t[i])
@@ -951,11 +1390,23 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
         cs = ring if ring.sum() > 500 else far
         offs[i] = np.median(src[cs].astype(np.float32) - rr[cs].astype(np.float32), axis=0) if cs.any() else np.zeros(3)
     offs_s = {i: np.mean([offs[j] for j in range(i - 2, i + 3) if j in offs], 0) for i in sel}
+    tones, tone_stats = {}, []
+    for i in sel:
+        if masks[i].max() <= 0.002:
+            continue
+        region = cv2.dilate((masks[i] > 0.05 * masks[i].max()).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        rr_o = np.clip(res[idx[i]].astype(np.float32) + offs_s[i][None, None, :], 0, 255)
+        tones[i] = tone_field(rgbs[i][cy0:cy1, cx0:cx1], rr_o, [_shift(lms[i], cx0, cy0), lm_res[i]], fw, region)
+    tones = {i: np.mean([tones[j] for j in range(i - 1, i + 2) if j in tones], 0) for i in tones}
+    for i in sorted(tones):
+        m_ = masks[i] > 0.5 * masks[i].max()
+        tone_stats.append([round(float(x), 2) for x in (tones[i][m_].mean(0) if m_.any() else np.zeros(3))])
     restored, dstats = None, {}
     if detail:
         rl, dstats = restore_detail([rgbs[i][cy0:cy1, cx0:cx1] for i in sel], [res[idx[i]] for i in sel],
                                     [_shift(lms[i], cx0, cy0) for i in sel], [lm_res[i] for i in sel], fw,
-                                    offsets=np.array([offs_s[i] for i in sel]), progress=progress)
+                                    offsets=[offs_s[i][None, None, :] + tones.get(i, 0.0) for i in sel],
+                                    progress=progress)
         restored = dict(zip(sel, rl))
     for i in (sel if keyframe is None else [kf]):
         A = masks[i]
@@ -968,7 +1419,7 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
                           "offset": [round(float(x), 2) for x in offs_s[i]], "grain_added": 0.0})
             comp[i] = _blend(frames[i], rr, A, cx0, cy0, cx1, cy1)
             continue
-        rr = np.clip(res[idx[i]].astype(np.float32) + offs_s[i][None, None, :], 0, 255)
+        rr = np.clip(res[idx[i]].astype(np.float32) + offs_s[i][None, None, :] + tones.get(i, 0.0), 0, 255)
         # grain: the model output is smoother than the camera; add the missing luma noise inside the mask
         # measured on SKIN only (lips/teeth are content, not noise), robust (MAD) high-pass statistic
         g = cv2.cvtColor(src, cv2.COLOR_RGB2GRAY).astype(np.float32)
@@ -1026,7 +1477,7 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
                "result_frames": int(len(res)),
                "mean_color_offset": [round(float(x), 2) for x in np.mean(list(offs.values()), 0)],
                "grain_added_mean": round(float(np.mean([s["grain_added"] for s in stats])) if stats else 0, 2),
-               "detail": dstats,
+               "detail": dstats, "mode": mode, "blend": blend_qa, "tone_mean_rgb_per_frame": tone_stats,
                "secs": round(time.time() - t_start, 1)})
     qa["av_offset_ms"] = av_offset_ms(out, mix_wav, am)
     (work / "qa.json").write_text(json.dumps(qa, indent=1))
@@ -1048,6 +1499,70 @@ def _blend(frame, rr: np.ndarray, A: np.ndarray, cx0: int, cy0: int, cx1: int, c
     Uo[ys2, xs2] = np.clip(U[ys2, xs2] + Ac * (Ur.astype(np.float32) - U[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
     Vo[ys2, xs2] = np.clip(V[ys2, xs2] + Ac * (Vr.astype(np.float32) - V[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
     return Yo, Uo, Vo
+
+
+def _mouth_shape(lm: dict | None, fw: float) -> np.ndarray | None:
+    """Mouth opening, width and outer height as % of face width."""
+    if lm is None or "innerLips" not in lm or "outerLips" not in lm:
+        return None
+    il, ol = lm["innerLips"], lm["outerLips"]
+    return 100 * np.array([np.ptp(il[:, 1]), np.ptp(ol[:, 0]), np.ptp(ol[:, 1])]) / fw
+
+
+def _word_blend(lms, lm_res, fw, cx0, cy0, f0, fps, nF, am, R):
+    """Per-frame blend weight for word mode: 0 -> raised-cosine ramp (R frames) -> 1 over the new word -> ramp -> 0.
+    Each ramp sits in the margin around the word where the synced mouth is closest to the source mouth (the audio
+    there is the original, so both should say the same thing), so there is no pop in mouth shape."""
+    dm = np.full(nF, np.nan)
+    for i in range(nF):
+        a = _mouth_shape(_shift(lms[i], cx0, cy0) if lms[i] is not None else None, fw)
+        b = _mouth_shape(lm_res.get(i), fw)
+        if a is not None and b is not None:
+            dm[i] = float(abs(a[0] - b[0]) + 0.5 * abs(a[1] - b[1]) + 0.5 * abs(a[2] - b[2]))
+    k_on = int(np.floor(am["new_on"] * fps)) - f0          # first frame of the new word
+    k_off = int(np.ceil(max(am["new_off"], am["w_off"]) * fps)) - f0  # first frame after it
+    R = max(2, min(R, k_on, nF - k_off))
+    fill = np.nanmax(dm) if np.isfinite(dm).any() else 0.0
+    d = np.where(np.isfinite(dm), dm, fill)
+    s_in = min(range(0, max(1, k_on - R + 1)), key=lambda s_: d[s_:s_ + R].mean())
+    s_out = min(range(k_off, max(k_off + 1, nF - R + 1)), key=lambda s_: d[s_:s_ + R].mean())
+    w = np.zeros(nF)
+    up = 0.5 - 0.5 * np.cos(np.pi * (np.arange(1, R + 1) / (R + 1)))
+    w[s_in:s_in + R] = up
+    w[s_in + R:s_out] = 1.0
+    w[s_out:s_out + R] = up[::-1]
+    qa = {"ramp_in_frames": [f0 + s_in, f0 + s_in + R - 1], "ramp_out_frames": [f0 + s_out, f0 + s_out + R - 1],
+          "mouth_delta_in_pct": round(float(d[s_in:s_in + R].mean()), 2),
+          "mouth_delta_out_pct": round(float(d[s_out:s_out + R].mean()), 2),
+          "mouth_delta_word_pct": round(float(np.nanmean(dm[max(0, k_on):k_off])) if k_off > k_on else 0.0, 2),
+          "mouth_delta_per_frame": [None if not np.isfinite(x) else round(float(x), 2) for x in dm]}
+    return w, qa
+
+
+def tone_field(src: np.ndarray, res: np.ndarray, lms: list, fw: float, region: np.ndarray, clip: float = 12.0) -> np.ndarray:
+    """Smooth RGB correction (H, W, 3) that brings the model's low-frequency skin tone back to the source's.
+    The lip-sync model regenerates the lower face slightly warmer/flatter than the camera; a single offset measured
+    outside the face cannot fix that. Estimated on flat skin inside `region` (not lips/mouth, not edges such as the
+    jaw line), interpolated over the mouth by normalized convolution, so the mouth content stays the model's."""
+    H, W = src.shape[:2]
+    s32, r32 = src.astype(np.float32), res.astype(np.float32)
+    mouth = np.zeros((H, W), np.uint8)
+    for lm in lms:
+        if lm is not None and "outerLips" in lm:
+            cv2.fillConvexPoly(mouth, cv2.convexHull(lm["outerLips"].astype(np.int32)), 1)
+    mouth = cv2.dilate(mouth, np.ones((int(0.12 * fw) | 1,) * 2, np.uint8)) > 0
+    g = lambda im: cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 1.5)  # noqa: E731
+    grad = lambda x: np.hypot(cv2.Sobel(x, cv2.CV_32F, 1, 0), cv2.Sobel(x, cv2.CV_32F, 0, 1))  # noqa: E731
+    flat = np.exp(-np.maximum(grad(g(src)), grad(g(res))) / 25.0)
+    w = (region & ~mouth).astype(np.float32) * flat
+    d = np.clip(s32 - r32, -2 * clip, 2 * clip)
+    def ncon(sg):  # normalized convolution: weighted local mean of the difference, and the local weight
+        wb = cv2.GaussianBlur(w, (0, 0), sg)[..., None]
+        return cv2.GaussianBlur(d * w[..., None], (0, 0), sg) / np.maximum(wb, 1e-4), wb
+    fine, wf = ncon(0.08 * fw)    # where there is skin nearby
+    coarse, _ = ncon(0.2 * fw)    # fills across the mouth and where the region has no flat skin
+    k = np.clip(wf / 0.3, 0, 1)
+    return np.clip(fine * k + coarse * (1 - k), -clip, clip)
 
 
 def _shift(lm: dict | None, dx: float, dy: float) -> dict | None:
@@ -1103,7 +1618,10 @@ def main():
     ap.add_argument("--video", required=True, type=Path)
     ap.add_argument("--start", required=True, type=float)
     ap.add_argument("--end", required=True, type=float)
-    ap.add_argument("--audio", required=True, type=Path, help="new line (voice only)")
+    ap.add_argument("--audio", required=True, type=Path, nargs="+",
+                    help="new line (voice only); words mode: one or more takes of the new word(s)")
+    ap.add_argument("--mode", choices=["sentence", "words"], default="sentence",
+                    help="words: --start/--end are the original word(s) to replace (transcript times)")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--no-lipsync", action="store_true")
     ap.add_argument("--model", default=None, help=f"fal lip-sync endpoint (default tries {LIPSYNC_MODELS})")
@@ -1115,8 +1633,9 @@ def main():
     ap.add_argument("--face-source", type=Path, default=None,
                     help="pristine source for the lip-sync crop when --video is an already-edited render")
     a = ap.parse_args()
-    replace_speech(a.video, a.start, a.end, a.audio, a.out, lipsync=not a.no_lipsync, work_dir=a.work,
-                   model=a.model, qa_dir=a.qa_dir, room=a.room, detail=not a.no_detail, face_source=a.face_source)
+    replace_speech(a.video, a.start, a.end, a.audio if a.mode == "words" else a.audio[0], a.out,
+                   lipsync=not a.no_lipsync, work_dir=a.work, model=a.model, qa_dir=a.qa_dir, room=a.room,
+                   detail=not a.no_detail, face_source=a.face_source, mode=a.mode)
 
 
 if __name__ == "__main__":

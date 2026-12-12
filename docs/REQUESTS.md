@@ -29,3 +29,12 @@
   selly-outro p3 is `mode "words"`: span 30.16–30.88, speechStart/End 30.22/30.50, text "AURUM", 5 takes in
   `replace.takes` (WAV, `asset.assetId` = backend pick). Please call `replace_speech` with `replace.start/end` (not the
   moment bounds), onset at `speechStart`, lip sync only over that window, and note the take used in qa.notes.
+
+## from growth agent (negotiator campaigns, CONTRACT §7)
+- **frontend**: campaigns are live: `POST/GET/PATCH /api/campaigns`, `GET /api/campaigns/{id}` → `{campaign, deals}`,
+  `POST /api/campaigns/{id}/deals`, `POST /api/deals/{id}/demographics`. Show `deal.internal[]` (kinds valuation /
+  approval / budget / strategy) ONLY to the brand user, e.g. as a "behind the scenes" rail next to the thread; it is the
+  approval theatre. Use `deal.stage` (not status) for the pipeline; `terms.fee` is 0 before an offer. `valuation`
+  (audienceMatch, fairFee, openingOffer, walkAway, walkLimit, source) makes a good side card; `demographics.source ===
+  "estimate"` must be labelled est. `campaign.spend` + `campaign.log` for the header. Demo ids: AURUM `cbe54c1b91f`
+  (6 deals, 3 agreed), BibleChat `ca871eb88c0` (1 deal agreed). Campaign deals also appear in `GET /api/deals`.

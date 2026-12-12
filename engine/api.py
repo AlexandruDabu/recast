@@ -242,6 +242,21 @@ def _write_render_json(out_dir: Path, engine_res: dict):
 
 # ------------------------------------------------------------------ render
 
+def _speech_args(it: dict, m: dict, audio: Path, assets: dict) -> tuple:
+    """(start, end, mode, span, audio) for replace_speech from PlanItem.replace (CONTRACT 4.1), else the moment."""
+    rp = it.get("replace") or {}
+    if not rp:
+        return float(m["start"]), float(m["end"]), "sentence", None, audio
+    mode = rp.get("mode") or "sentence"
+    s0 = float(rp.get("speechStart", rp.get("start", m.get("start"))))
+    s1 = float(rp.get("speechEnd", rp.get("end", m.get("end"))))
+    span = (float(rp["start"]), float(rp["end"])) if "start" in rp and "end" in rp else None
+    if mode == "words":
+        takes = [Path(assets[t]) for t in (rp.get("takes") or []) if t in assets and Path(assets[t]).exists()]
+        return s0, s1, mode, span, (takes or [audio])
+    return s0, s1, mode, span, audio
+
+
 def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir: Path,
            progress: Progress) -> dict:
     """Apply enabled PlanItems to source.mp4, write out_dir/output.mp4 (+ render.json, engine.json).
@@ -325,21 +340,32 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
         try:
             seg = seg_dir / f"speech_{it['id']}.mp4"
             lips = "lipsync" in (it.get("methods") or [])
-            log(f"speech {it['id']}: {m.get('start')}-{m.get('end')}s, lip sync {'on' if lips else 'off'}", a, "voice")
+            s0, s1, mode, span, new_audio = _speech_args(it, m, audio, assets)
+            log(f"speech {it['id']} ({mode}): {s0:.2f}-{s1:.2f}s, lip sync {'on' if lips else 'off'}", a, "voice")
             wd = seg_dir / f"speech_{it['id']}_work"
-            replace_speech(current, float(m["start"]), float(m["end"]), audio, seg, lipsync=lips,
+            replace_speech(current, s0, s1, new_audio, seg, lipsync=lips,
                            progress=_sub(progress, a, b), work_dir=wd, crf=crf_for(step - 1),
-                           qa_dir=out_dir / "qa" / f"speech_{it['id']}", face_source=src)
+                           qa_dir=out_dir / "qa" / f"speech_{it['id']}", face_source=src, mode=mode, span=span)
             current = seg
             applied.append({"id": it["id"], "method": "voice+lipsync" if lips else "voice"})
             sq = json.loads((wd / "qa.json").read_text())
             sa = sq["audio"]
             speech_qa.append(sq)
-            qa_notes.append(f"speech {it['id']}: new line {sa['new_dur_out']:.2f}s in a {sa['cut_r'] - sa['cut_l']:.2f}s "
-                            f"slot (x{sa['stretch']:.2f}), loudness matched {sa['lufs_ref']:.1f} LUFS, "
-                            + (f"lip sync {sq.get('lipsync_model')}, " if lips else "")
-                            + f"A/V offset {sq.get('av_offset_ms')} ms"
-                            + (f"; WARNING trimmed {sa['trimmed_s']:.2f}s" if sa.get("trimmed_s") else ""))
+            if mode == "words":
+                pj, bl = sa["pitch_join_st"], sq.get("blend") or {}
+                qa_notes.append(f"speech {it['id']} (words): take {Path(sa['take']).name} at {sa['new_on']:.2f}-"
+                                f"{sa['new_off']:.2f}s (x{sa['stretch']:.2f}), pitch joins {pj['start_st']:+.1f}/"
+                                f"{pj['end_st']:+.1f} st vs his own {pj['orig_start_st']:+.1f}/{pj['orig_end_st']:+.1f}, "
+                                f"gap to next word {sa['gap_after_new'] * 1000:.0f} ms (his {sa['gap_r'] * 1000:.0f})"
+                                + (f", lip sync {sq.get('lipsync_model')} mouth delta at blend "
+                                   f"{bl.get('mouth_delta_in_pct')}/{bl.get('mouth_delta_out_pct')}% face" if lips else "")
+                                + (f"; WARNING {'; '.join(sa['warnings'])}" if sa.get("warnings") else ""))
+            else:
+                qa_notes.append(f"speech {it['id']}: new line {sa['new_dur_out']:.2f}s in a {sa['cut_r'] - sa['cut_l']:.2f}s "
+                                f"slot (x{sa['stretch']:.2f}), loudness matched {sa['lufs_ref']:.1f} LUFS, "
+                                + (f"lip sync {sq.get('lipsync_model')}, " if lips else "")
+                                + f"A/V offset {sq.get('av_offset_ms')} ms"
+                                + (f"; WARNING trimmed {sa['trimmed_s']:.2f}s" if sa.get("trimmed_s") else ""))
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             skipped.append({"id": it["id"], "reason": f"speech failed: {type(e).__name__}: {e}"[:300]})
@@ -422,10 +448,11 @@ def preview(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_di
         try:
             from .speech import replace_speech
             wd = project_dir / "engine_cache" / f"speech_{_hash(it['momentId'], str(audio), audio.stat().st_size)}"
-            t_mid = (float(m["start"]) + float(m["end"])) / 2
+            s0, s1, mode, span, new_audio = _speech_args(it, m, audio, assets)
+            t_mid = (s0 + s1) / 2
             kd = out_dir / f"{m['id']}_speech"
-            r = replace_speech(src, float(m["start"]), float(m["end"]), audio, wd / "unused.mp4", lipsync=True,
-                               work_dir=wd, progress=_sub(progress, a, b), keyframe=t_mid, keyframe_dir=kd)
+            r = replace_speech(src, s0, s1, new_audio, wd / "unused.mp4", lipsync=True, work_dir=wd,
+                               progress=_sub(progress, a, b), keyframe=t_mid, keyframe_dir=kd, mode=mode, span=span)
             frames.append({"momentId": m["id"], "before": r["before"], "after": r["after"], "t": r["t"]})
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()

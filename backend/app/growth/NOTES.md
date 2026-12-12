@@ -1,4 +1,4 @@
-# growth: Creator Fit Scanner + AI Negotiator (CONTRACT §5)
+# growth: Creator Fit Scanner + AI Negotiator (CONTRACT §5) + Negotiator campaigns (§7)
 
 Package `backend/app/growth/`, router included by `main.py` (`from .growth import router`). `__init__.py` catches
 any import error in here and logs it, so a bug in this package can't take `:8000` down (the routes just go missing).
@@ -91,6 +91,60 @@ existing @selly clone instead of creating one for @SellyShow.
 - Language: English unless the brief is Romanian (override with body `language`); answers in the creator's language
   if they switch. Extra fields: Deal `language`; message `guard`, `intent`; Terms `conditions`.
 
+## Negotiator campaigns (CONTRACT §7)
+Files: `campaigns.py` (CRUD, spend, PATCH log + re-cap), `budget.py` (ALL numbers, no LLM), `negotiator.py` (deal
+state machine, LLM steps, code guards, simulated creator). Campaigns: `projects/_campaigns/<id>.json`; deals stay in
+`projects/_deals/` with `campaignId`. Routes dispatch `/reply` and `/simulate` to `negotiator` when the deal has a
+`campaignId`; old §5 deals keep `deals.py`.
+
+```bash
+curl -s -X POST localhost:8000/api/campaigns -H 'Content-Type: application/json' -d '{"brand":"AURUM","product":"...","audience":"Romania, 18-34 ...","approach":"discovery","currency":"EUR","budget":10000,"creatorsTarget":5,"videosPerCreator":2,"feeRange":[800,3000],"usage":"organic posts + 30 days paid usage (Spark Ads)","senderName":"Ana"}'
+curl -s -X POST localhost:8000/api/campaigns/<cid>/deals -H 'Content-Type: application/json' -d '{"handle":"ancapop_","discoverId":"d9e995d6e60"}'
+curl -s -X POST localhost:8000/api/deals/<did>/simulate -H 'Content-Type: application/json' -d '{"persona":"reluctant_data"}'   # busy|high_anchor|reluctant_data|fast_yes|tough
+curl -s -X POST localhost:8000/api/deals/<did>/reply -H 'Content-Type: application/json' -d '{"text":"<what the creator wrote>"}'
+curl -s -X POST localhost:8000/api/deals/<did>/demographics -H 'Content-Type: application/json' -d '{"ageRanges":[{"range":"18-24","pct":40}],"gender":{"female":60,"male":40},"topCountries":[{"code":"RO","pct":90}],"avgViews":95000}'
+curl -s -X PATCH localhost:8000/api/campaigns/<cid> -H 'Content-Type: application/json' -d '{"budget":8000}'
+curl -s localhost:8000/api/campaigns/<cid>        # {campaign (spend, log, cost), deals}
+```
+
+**Demo data:** AURUM `cbe54c1b91f` (discovery, EUR; budget 10,000 → 8,000, creators 5 → 6 mid-run; 3 agreed:
+@ancapop_ €2,150, @anna.yousefi €2,250, @ioanaboros €800; 3 declined: @mariosimenn (refused data → estimate),
+@dan_has_the_munchies (budget cut), @robertonofrei (fee ceiling)). BibleChat `ca871eb88c0` (direct, USD; @daynacham
+agreed $2,200). Whole run incl. two discarded pre-fix deals: ~$1.8 of Claude.
+
+**Who decides what.** Code: every number. Opus (`claude-opus-5-5`): audience match from demographics (or an estimate
+from public stats when the creator won't share) + the words of every outgoing message. Sonnet (`claude-sonnet-5-5`):
+reads each creator reply (intent, asked fee, pasted insights) and plays the simulated creator.
+
+**Budget brain (budget.py).** typicalViews = median public avgViews of the campaign's creators (or `typicalViews`).
+targetCpm = budget ÷ (creators × videos × typicalViews × 0.70 / 1000) = what we can pay per 1k ON-TARGET views.
+expected = views × audienceMatch × (1.0 creator data | 0.85 estimate). fair = expected × videos × targetCpm / 1000.
+walkAway = min(feeRange[1], room, max(floor, 1.25 × fair)), never below an offer already made. room = budget − signed −
+offers on the table in other open deals (deals still awaiting data count at the floor) − floor × creators not yet in
+any deal. opening = 80% of min(fair, walkAway), ≥ floor. Ladder = opening + 60% / 90% / 100% of the gap (concessions
+shrink); if the creator's ask is ≤ our next step (or within 5%), we meet it. At the walk-away: hold once, then close.
+Every decision is an `internal` note: valuation, budget room, the planned ladder, each "approval" before a raise,
+holds, re-caps, signings. PATCH of budget / creatorsTarget / videosPerCreator / feeRange re-scales each open deal's
+value (new target CPM) and re-caps its walk-away (logged as notes). Paused / done campaigns: deal actions 409.
+
+**Discovery flow.** Outreach (no amount, checked in code) → creator replies: insights with a real breakdown (age /
+gender / countries, not just a view count) → valuation + personalised offer quoting their numbers; a question with no
+data → one nudge (no amount); an explicit refusal, or a 2nd reply without data → estimate from public stats (Opus),
+lower confidence, offer without precise stats. Insights arriving later trigger a re-valuation (offer on the table kept).
+
+**Message guards (code).** Before a message is kept: no job titles / boss / AI-model / formula / CPM / walk-away words,
+no template filler ("hope you're well", "reaching out", "nu ezita"...), no amount before the valuation, the offer
+amount present, no amounts other than ours / the creator's asks, no markdown, and it must not open like the previous
+message. Violations → one regeneration with a correction (`message.guard` records it). The writer also sees what was
+already written to OTHER creators for the same step, so threads don't read like one template.
+
+**Simulator.** Code decides the creator's move (persona floor/anchor from views × market CPM by country: RO €8, US $20…);
+Sonnet only writes it. Personas: busy, high_anchor, reluctant_data (asks budget first, shares on 2nd ask), fast_yes,
+tough (never shares data, names a rate). Simulated messages carry `simulated: true`, `intent`, `persona`.
+
+**Measured.** One /simulate round = Sonnet sim + Sonnet read + Opus write (+ Opus valuation on the data round):
+15-30 s, $0.03-0.06. A full 6-8 round negotiation ≈ $0.15-0.32. Outreach ≈ $0.015.
+
 ## Open issues
 - YouTube downloads are throttled (~0.3-1 MB/s; yt-dlp's JS challenge solver sometimes fails): fine for audio, slow
   for full-quality recast sources of long videos (a 25 min 1080p video can take minutes). Pre-seed `hq.mp4` for demos.
@@ -98,3 +152,10 @@ existing @selly clone instead of creating one for @SellyShow.
 - Scribe can mishear brand names (it heard "Rider" for Lidl): the prompt cross-checks with frames + "thanks again";
   other mishearings may slip through.
 - Audience shares are model estimates (UI shows "est."); `audienceBasis` says from what.
+- Campaigns: deal turns lock per deal, not per campaign. Two deals negotiated at the same instant can both count the
+  same room (room uses offers on the table). Fine for a demo; a campaign lock around the money decision would fix it.
+- Campaigns: `usage` cache-creation tokens aren't counted in `cost` (only input/output/cache-read).
+- Campaigns: the value cap (walk-away ≤ 1.25 × fair) is strict on purpose (efficiency); with a tight budget many
+  creators decline. Tune `VALUE_HEADROOM` / `OPENING_SHARE` in `budget.py`.
+- Campaigns: creator replies are parsed by Sonnet; an ambiguous "ok but…" can be read as accept. The deal only
+  closes `agreed` on accept-with-no-other-number, or when their number is ≤ our next step.

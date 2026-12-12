@@ -142,7 +142,7 @@ For every enabled speech/cta item with a newLine the backend sets `replace` + `a
   than squeezing.
 - Take files: WAV mono 44.1 kHz, trimmed with ElevenLabs character timestamps to ~30 ms before the first phoneme and
   ~60 ms after the last. Asset extras: `durationSec`, `voiceSec` (voiced length), `f0Start`/`f0End`/`f0Hz`.
-- Engine: place the new audio's onset at `speechStart` (never earlier than `start + 0.10`), keep it ending before
+- Engine: place the new audio's onset at `speechStart` (sentence mode: never earlier than `start + 0.10`; words mode: at the original word's audible onset, crossfaded with his previous word, since adding a pause there would sound cut), keep it ending before
   `end - 0.05`, replace only his audio inside [start, end] (crossfades inside the gaps), lip sync only that window
   (+ pad). It may re-pick among `takes` by pitch continuity at the joins; report the take used in `qa.notes`.
   Without `replace`, the old behaviour (moment start/end) applies.
@@ -371,3 +371,30 @@ Disk: `projects/_campaigns/<id>.json`; deals stay in `projects/_deals/`.
 the creator's content, in the creator's language. Price moves are framed as internal check-ins ("I went back to the team…",
 "I pushed for a bit more room on this one and got…", "honestly that's the ceiling on our side for this round") and never
 name a CMO, a manager title, an AI or a budget formula. No corporate filler, no "I hope this email finds you well".
+
+### §7 as implemented (backend round 1, `backend/app/growth/{campaigns,budget,negotiator}.py`)
+No endpoint deviations. Additive fields and exact semantics:
+- **Stages.** `outreach` is transient. Discovery: outreach → `awaiting_data` → (`valuing`) → `offer` → `negotiating` → `agreed` | `declined`.
+  Direct: (`valuing`) → `offer` (the outreach carries the fee) → … `stalled` = the budget can't cover this creator even at
+  `feeRange[0]` (no message is sent; a PATCH that frees room + the next `/simulate` or `/reply` resumes), or 10 agent
+  messages without agreement. `status` stays §5: open | agreed | walked (`declined` ⇒ `walked`).
+- **Campaign.** `status` draft → running automatically on the first deal; `paused` / `done` ⇒ deal actions return 409.
+  Extra: `typicalViews?` (override for the target-CPM maths; default = median public avgViews of the campaign's creators),
+  `cost {usd}` (Claude spend). `spend` extras: `openDeals`, `exposure` (sum of open walk-aways), `typicalViews`, `targetCpm`.
+  `inNegotiation` = offers currently on the table; `remaining` = budget − agreed − inNegotiation;
+  `projectedViews` = Σ avg views × videos of agreed deals; `cpm` = agreed ÷ projectedViews × 1000.
+- **POST /api/campaigns/{id}/deals** also takes `videos?`, `country?`, `language?`. With `discoverId` + `handle` the
+  profile (followers, avgViews, recent titles, bio, past sponsors…) is copied from the Discover hit into `Deal.profile`.
+- **Deal extras:** `profile`, `language` ("Romanian"…), `videos`, `cost {usd}`. `terms.fee` = 0 until a number is on the
+  table (check `stage`). `limits` stays filled for §5 UIs: targetFee = opening, maxFee = this creator's walk-away.
+  Old §5 deals get `stage` derived from status and `internal: []` in responses.
+- **Valuation extras:** `source` (creator | estimate), `confidence`, `rawViews`, `rawViewsBasis`, `targetCpm`,
+  `typicalViews`, `fairRaw`, `walkLimit` ("value" | "budget room" | "the campaign fee ceiling" | "the offer already on the
+  table"), `hook` (the audience line quoted in the offer), `at`.
+- **Message extras:** agent `move` (outreach | nudge_data | offer | raise | final | hold | ask_number | answer | meet |
+  confirm | close), `guard` (what the code-level checks made the writer redo); creator `read` (parsed: sharedData,
+  demographics, refusesData, priceIntent, askFee, questions…), `kind: "data"` for insights posted via /demographics;
+  simulated: `intent`, `persona`. `terms.usage` = the campaign usage text.
+- **/simulate `persona`:** one of `busy | high_anchor | reluctant_data | fast_yes | tough` pins the simulated creator's
+  behaviour (default: picked from the deal id); any other text is added as a style hint.
+- `GET /api/deals?campaignId=<id>` filters.

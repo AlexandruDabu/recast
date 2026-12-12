@@ -9,7 +9,7 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
 | `video.py` | probe, x264 SEI parse, YUV420 frame reader, `YuvWriter` (source-matched x264 + color tags, copies or AAC-encodes audio), BT.709 conversions |
 | `static_plate.py` | **static plate swap** (products/logos in a locked-off shot): clean plate, occlusion matting, compositor, QA |
 | `hero.py` | `make_hero_still` (fal image edit, n candidates, post-process, Claude vision judge, on-disk cache), `hero_from_image` (register an edited crop/full frame onto the shot) |
-| `speech.py` | `replace_speech`: demucs split, fitted/EQ/loudness-matched splice, fal lip sync, lower-face composite |
+| `speech.py` | `replace_speech`: demucs split, sentence or words splice (take pick, room-tone bed), fal lip sync, lower-face composite |
 | `ai_edit.py` | **AI video edit of a moving object** (stretch): cut segment, fal video-edit model with reference images (Kling O3 Pro, cached), temporal alignment, register/colour/grain, composite only inside the dilated SAM mask |
 | `api.py` | `render()` / `preview()` for the backend |
 
@@ -26,6 +26,10 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
 .venv/bin/python -m engine.speech --video clips/G_outro_desk.mp4 --start 28.76 --end 33.16 \
   --audio projects/selly-outro/assets/af5dedfbf43.mp3 --out projects/_engine/speech/sponsor_v2.mp4 \
   --work projects/_engine/speech/work_sponsor --qa-dir projects/_engine/speech/sponsor_v2_qa   # --no-lipsync = audio only
+#    words mode (only "Rider" -> "AURUM"): --start/--end = the original word, several takes, best is picked
+.venv/bin/python -m engine.speech --mode words --video projects/selly-outro/renders/r8e5bd88ecc/segments/static_1.mp4 \
+  --start 30.22 --end 30.50 --audio projects/selly-outro/assets/a6241cd207c.wav projects/selly-outro/assets/a7a76249414.wav \
+  --face-source projects/selly-outro/source.mp4 --out projects/_engine/speech/w.mp4 --work projects/_engine/speech/w_work   # or ./projects/_engine/speech/run_word_v2.sh
 # 4. API end to end (what the backend does)
 .venv/bin/python projects/_engine/api_e2e/run.py
 # 5. AI video edit of the handheld bag (stretch; Kling result cached in projects/_engine/bag/work)
@@ -148,6 +152,44 @@ high-pass correlation between source and sync output is only 0.04–0.49. `resto
   The lip-sync cache key uses only deterministic inputs (crop pixels, the new line's file hash, slot, frames),
   so preview, render and re-renders share one fal result. The old key hashed separated vocals, and demucs'
   random shift made them differ per run, which caused one wasted fal call. Demucs is now also seeded.
+
+## Speech: words mode + room tone (round 4)
+`PlanItem.replace` (CONTRACT 4.1) is routed by `api._speech_args`. `mode="words"` sends `speechStart/End` as
+start/end, `[start, end]` as the span and all `takes`. Sentence mode keeps the old path.
+- **Gaps** (`word_gaps`): use the demucs vocal envelope. If the minimum near the word boundary is >20 dB under the
+  word's peak, it is a real pause and runs to the end of the quiet part. Otherwise it is co-articulation and
+  only the dip counts. selly-outro: "la|Rider" is co-articulated (dip -29 dB at 30.20); the pause after runs
+  30.53-30.87.
+- **Take choice**: pitch contour shape vs the original word's own F0 edges (YIN `f0_track`/`f0_edges`, 120 ms),
+  plus 0.3x the register offset, plus duration (>5 % stretch) and gap penalties, plus 10 per HF click in the raw take
+  (`hf_bursts`: a 5 ms >6 kHz window >=12 dB over its +-20 ms neighbourhood). The log has the deltas vs the
+  neighbours and vs the original word.
+- **Pitch**: one constant formant-preserving shift toward the original register (only if >=0.3 st). Never a
+  per-sample shift array: pedalboard/Rubber Band then jumps between blocks. Measured sample steps of 0.44 meant
+  audible clicks inside the vowel (r8e5bd88ecc 30.2856) and a quiet first 20 ms of the word.
+- **Placement**: the new word's audible onset (-20 dB from its peak). Co-articulated joins: at the left
+  crossfade centre, so the voices overlap and no hole opens. After a real pause: at the original word's audible
+  onset. Contract says "never earlier than start + 0.10"; for words mode that would put a pause where Selly
+  has none, so it is applied in sentence mode only.
+- **Room tone bed** (`room_tone`, both modes): demucs puts the room's noise floor into the vocal stem
+  (bg = mix - voc is -59 dB with nothing above 6 kHz). Swapping in a clean take therefore removed the floor
+  (r8e5: -51 dB broadband / -79 dB >6 kHz at 30.205-30.235). Now a synthetic bed runs under the whole replaced
+  span: shaped noise with the per-bin median spectrum of the vocal stem's quietest 10 % frames, mono when
+  L/R coherence >0.9. It fades in power-complementary to the original stem (`_bed_mix`): only the voice is
+  crossfaded, the floor never dips. The spectrum matches the real pause within 1-2 dB (total and >6 kHz share).
+- **Lip sync**: only new word +-0.25 s. The blend in and out is a 4-frame raised cosine (`_word_blend`), placed
+  where synced and source mouth shapes agree best (inner opening + width + height, % face width).
+- **Tone field** (`tone_field`, both modes): sync-3 re-renders the lower face warmer (+4 R/G, -1 B in the
+  word window), and a single offset from outside the face missed it. Now a smooth correction field is estimated
+  on flat skin inside the blend region (no lips, no edges) and filled across the mouth by normalized convolution.
+  Residual is within +-1.8 levels, with no hue cast.
+- Sentence mode: the new voice never starts within 100 ms of the previous word (r9b6: 40 ms). If there is no
+  >=150 ms pause before the line, `prev_pause_end` in audio.json says where the last real one is.
+- Result `projects/_engine/speech/outro_word_v2.mp4` (drop-in for r8e5bd88ecc/output.mp4). At 30.205-30.235
+  it reads -18.6 dB broadband / -55.4 dB >6 kHz (source -22.4 / -52.8; r8e5 -51.1 / -79.4). No HF bursts in
+  29.5-31.5 except the source's own consonants. Pitch joins are +1.08/-1.77 st (Selly's own "Rider"
+  +1.51/-2.06). Outside the cuts: AAC noise only. Tool: `projects/_engine/speech/tools/join_metrics.py`.
+- outro_word_v1.mp4 (my mp3 takes, varying pitch curve) is superseded: it has the Rubber Band clicks.
 
 ## Edited images from the backend: isolate the real edit
 Backend image assets are the model re-rendering a frozen base crop (`_src_<planItemId>.jpg`, saved next to the

@@ -1,4 +1,5 @@
-"""Growth features (CONTRACT §5): Creator Fit Scanner (/api/scan*) + AI Negotiator (/api/deals*).
+"""Growth features: Creator Fit Scanner (/api/scan*), AI Negotiator (/api/deals*, CONTRACT §5) and negotiator
+campaigns (/api/campaigns*, CONTRACT §7).
 
 main.py does `from .growth import router`. Any import problem in here is caught and logged so a bug in this
 package can never take the main backend down; the routes are then simply missing."""
