@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
   },
   // FastAPI backend (see docs/CONTRACT.md): API + project files
   rewrites() {
+    // hosted showcase: API answers come from the captured snapshot, media from public/files
+    if (process.env.RECAST_SHOWCASE === "1") return [{ source: "/api/:path*", destination: "/showcase-api/:path*" }];
     return [
       { source: "/api/:path*", destination: `${BACKEND}/api/:path*` },
       { source: "/files/:path*", destination: `${BACKEND}/files/:path*` },

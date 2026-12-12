@@ -61,3 +61,10 @@ Everything below is **pre-rendered**. Nothing on stage waits for a model.
 ## If something breaks
 - A video won't play: everything is also on `/review` as plain mp4 files.
 - Backend down: the Studio falls back to demo mode. Play the backup screen recording.
+
+## Hosted showcase (Vercel, read-only)
+- URL: https://recast-seven-theta.vercel.app · password page (cookie, 30 days). One-tap link: `…/?key=<password>`. Password lives in `.deploy/SHOWCASE_PASSWORD.txt` (gitignored), not in the repo.
+- What it is: the web app + a snapshot of the backend's GET answers (`web/showcase/snapshot.json`, filled only in the staging copy) + media re-encoded to 720p. Director / render / generate buttons answer "read-only showcase".
+- Refresh after new renders (backend must be running on :8000):
+  `.venv/bin/python docs/scripts/build_showcase.py && cd .deploy/web && vercel deploy --prod --yes`
+- Env on Vercel: `RECAST_SHOWCASE=1` (rewrites /api to the snapshot), `SHOWCASE_PASSWORD` (sensitive). Local dev sets neither, so nothing changes on :3000.

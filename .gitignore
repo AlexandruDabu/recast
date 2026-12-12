@@ -10,3 +10,6 @@ __pycache__/
 clips/
 *.mp4
 *.mov
+
+# hosted showcase staging (docs/scripts/build_showcase.py)
+.deploy/
