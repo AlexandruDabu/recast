@@ -28,7 +28,8 @@ function LiveBar() {
 
 function Bar({ current, pitch }: { current: StoryKey | null; pitch: boolean }) {
   const i = STORY.findIndex((s) => s.key === current);
-  const next = i >= 0 ? STORY[i + 1] : undefined;
+  // the last step leads to the pitch
+  const next = i < 0 ? undefined : (STORY[i + 1] ?? { href: "/pitch", verb: "Pitch" });
   return (
     <div className="mx-auto flex h-12 max-w-[1600px] items-center gap-5 px-4 md:px-6">
       <Link href="/" className="shrink-0">
