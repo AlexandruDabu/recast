@@ -344,7 +344,7 @@ export function NegotiatorView() {
   );
 }
 
-function Thread({ deal, busy }: { deal: Deal; busy: string | null }) {
+export function Thread({ deal, busy, sender }: { deal: Deal; busy: string | null; sender?: string }) {
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -352,12 +352,12 @@ function Thread({ deal, busy }: { deal: Deal; busy: string | null }) {
   return (
     <div className="max-h-[720px] flex-1 space-y-4 overflow-y-auto p-4">
       {deal.messages.map((m, i) => (
-        <MessageCard key={m.id} m={m} deal={deal} prev={deal.messages.slice(0, i).findLast((x) => x.from === "agent" && x.terms)?.terms} />
+        <MessageCard key={m.id} m={m} deal={deal} sender={sender} prev={deal.messages.slice(0, i).findLast((x) => x.from === "agent" && x.terms)?.terms} />
       ))}
       {busy && busy !== "start" && (
         <div className="flex items-center gap-2 font-mono text-[11.5px] text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin text-primary" />
-          {busy === "simulate" ? "creator's manager is typing… then the agent answers" : "agent drafting a counter…"}
+          {busy === "simulate" ? "creator is typing… then we answer" : busy === "data" ? "reading their audience data, pricing the offer…" : "drafting the answer…"}
         </div>
       )}
       <div ref={end} />
@@ -365,14 +365,14 @@ function Thread({ deal, busy }: { deal: Deal; busy: string | null }) {
   );
 }
 
-function MessageCard({ m, deal, prev }: { m: DealMessage; deal: Deal; prev?: Terms }) {
+export function MessageCard({ m, deal, prev, sender }: { m: DealMessage; deal: Deal; prev?: Terms; sender?: string }) {
   const [why, setWhy] = useState(false);
   const agent = m.from === "agent";
   return (
     <div className={cn("max-w-[88%] rounded-md border", agent ? "border-border bg-panel/80" : "ml-auto border-violet/40 bg-violet/[0.06]")}>
       <div className="flex items-center gap-2 border-b border-border/70 px-3.5 py-2 font-mono text-[10.5px] text-muted-foreground">
         {agent ? <Bot className="size-3.5 text-primary" /> : <User className="size-3.5 text-violet" />}
-        <span className={agent ? "text-primary" : "text-violet"}>{agent ? `${deal.brand} agent` : deal.creator}</span>
+        <span className={agent ? "text-primary" : "text-violet"}>{agent ? (sender ?? `${deal.brand} agent`) : deal.creator}</span>
         <span className="text-muted-foreground/50">→</span>
         <span>{agent ? deal.creator : `${deal.brand}`}</span>
         {m.simulated && <span className="rounded-[2px] border border-violet/40 px-1 text-[9px] text-violet/90 uppercase">simulated</span>}
@@ -401,7 +401,7 @@ function MessageCard({ m, deal, prev }: { m: DealMessage; deal: Deal; prev?: Ter
   );
 }
 
-function TermChips({ t, prev }: { t: Terms; prev?: Terms }) {
+export function TermChips({ t, prev }: { t: Terms; prev?: Terms }) {
   const delta = prev ? t.fee - prev.fee : 0;
   const chip = "rounded-[3px] border border-border bg-background/50 px-2 py-0.5 font-mono text-[10.5px]";
   return (
@@ -577,7 +577,7 @@ function Marker({ at, label, className, top }: { at: string; label: string; clas
   );
 }
 
-function StatusDot({ status }: { status: Deal["status"] }) {
+export function StatusDot({ status }: { status: Deal["status"] }) {
   return (
     <span
       className={cn(

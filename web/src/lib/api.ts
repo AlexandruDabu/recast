@@ -1,5 +1,5 @@
 import type { ChatMessage, PlanItem, Project } from "./types";
-import type { Deal, DealLimits, DiscoverQuery, DiscoverResult, ScanReport } from "./growth";
+import type { Campaign, CampaignInput, Deal, DealLimits, Demographics, DiscoverQuery, DiscoverResult, Platform, ScanReport } from "./growth";
 
 /**
  * Client for the FastAPI backend (docs/CONTRACT.md). Calls go through the
@@ -124,6 +124,17 @@ export const api = {
   createDeal: (body: { scanId?: string | null; creator: string; brand: string; brief: string; limits: DealLimits }) =>
     req<Deal>("/api/deals", { ...json(body), timeoutMs: 180_000 }),
   dealReply: (id: string, text: string) => req<Deal>(`/api/deals/${id}/reply`, { ...json({ text }), timeoutMs: 180_000 }),
+  campaigns: () => req<Campaign[]>("/api/campaigns", { timeoutMs: 5000 }),
+  campaign: (id: string) => req<{ campaign: Campaign; deals: Deal[] }>(`/api/campaigns/${id}`, { timeoutMs: 8000 }),
+  createCampaign: (body: CampaignInput) => req<Campaign>("/api/campaigns", { ...json(body), timeoutMs: 30_000 }),
+  patchCampaign: (id: string, body: Partial<CampaignInput>) =>
+    req<Campaign>(`/api/campaigns/${id}`, { ...json(body), method: "PATCH", timeoutMs: 30_000 }),
+  addCampaignDeal: (
+    id: string,
+    body: { creator: string; handle?: string; platform?: Platform; discoverId?: string; scanId?: string; followers?: number | null; avgViews?: number | null; note?: string },
+  ) => req<Deal>(`/api/campaigns/${id}/deals`, { ...json(body), timeoutMs: 180_000 }),
+  dealDemographics: (id: string, body: Demographics) =>
+    req<Deal>(`/api/deals/${id}/demographics`, { ...json(body), timeoutMs: 180_000 }),
   dealSimulate: (id: string, persona?: string) =>
     req<Deal>(`/api/deals/${id}/simulate`, { ...json({ persona }), timeoutMs: 240_000 }),
 };

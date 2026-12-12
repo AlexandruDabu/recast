@@ -77,6 +77,89 @@ export type Deal = {
   terms: Terms;
   messages: DealMessage[];
   license?: { creator: string; brand: string; terms: Terms; approvals: string[]; signedAt: string } | null;
+  // campaigns (§7)
+  campaignId?: string;
+  stage?: DealStage;
+  handle?: string;
+  platform?: Platform;
+  videos?: number;
+  demographics?: Demographics | null;
+  valuation?: Valuation | null;
+  internal?: InternalNote[];
+};
+
+// ───────────────────────── campaigns (CONTRACT §7)
+
+export type CampaignApproach = "discovery" | "direct";
+export type DealStage = "outreach" | "awaiting_data" | "valuing" | "offer" | "negotiating" | "agreed" | "declined" | "stalled";
+
+export type Demographics = {
+  source: "creator" | "estimate";
+  ageRanges?: { range: string; pct: number }[];
+  gender?: { female: number; male: number; other?: number };
+  topCountries?: { code: string; pct: number }[];
+  topCities?: { name: string; pct: number }[];
+  avgViews?: number | null;
+  avgReach?: number | null;
+  notes?: string;
+};
+
+export type Valuation = {
+  audienceMatch: number;
+  expectedViews: number | null;
+  fairFee: number;
+  openingOffer: number;
+  walkAway: number;
+  rationale: string[];
+};
+
+export type InternalNote = { at: string; kind: "valuation" | "approval" | "budget" | "strategy"; text: string };
+
+export type Campaign = {
+  id: string;
+  name: string;
+  brand: string;
+  product: string;
+  audience: string;
+  approach: CampaignApproach;
+  currency: "EUR" | "USD" | "RON";
+  budget: number;
+  creatorsTarget: number;
+  videosPerCreator: number;
+  feeRange: [number, number];
+  usage: string;
+  maxRoyaltyPct?: number;
+  allowRecast?: boolean;
+  senderName: string;
+  language?: string;
+  status: "draft" | "running" | "paused" | "done";
+  createdAt: string;
+  updatedAt: string;
+  dealIds: string[];
+  spend: {
+    agreed: number;
+    inNegotiation: number;
+    remaining: number;
+    agreedCreators: number;
+    agreedVideos: number;
+    costPerVideo: number | null;
+    projectedViews: number | null;
+    cpm: number | null;
+  };
+  log: { at: string; change: string }[];
+};
+
+export type CampaignInput = Omit<Campaign, "id" | "createdAt" | "updatedAt" | "dealIds" | "spend" | "log">;
+
+export const STAGES: Record<DealStage, { label: string; tone: string }> = {
+  outreach: { label: "outreach sent", tone: "text-muted-foreground border-border" },
+  awaiting_data: { label: "waiting for data", tone: "text-cyan border-cyan/40" },
+  valuing: { label: "valuing", tone: "text-cyan border-cyan/40" },
+  offer: { label: "offer sent", tone: "text-primary border-primary/40" },
+  negotiating: { label: "negotiating", tone: "text-amber border-amber/40" },
+  agreed: { label: "agreed", tone: "text-primary border-primary/60 bg-primary/10" },
+  declined: { label: "declined", tone: "text-ember border-ember/40" },
+  stalled: { label: "stalled", tone: "text-muted-foreground border-border" },
 };
 
 export const money = (n: number, currency: string) =>
@@ -482,4 +565,62 @@ export const FOLLOWER_TIERS: { key: string; label: string; range: [number, numbe
   { key: "mid", label: "mid 100k–500k", range: [100_000, 500_000] },
   { key: "macro", label: "macro 500k–1M", range: [500_000, 1_000_000] },
   { key: "mega", label: "mega 1M+", range: [1_000_000, null] },
+];
+
+// ───────────────────────── sample campaign (offline fallback, clearly labelled "sample")
+
+const T0 = "2026-12-12T09:00:00Z";
+export const SAMPLE_CAMPAIGN: Campaign = {
+  id: "sample",
+  name: "AURUM launch · RO food creators",
+  brand: "AURUM",
+  product: "Premium desserts for sharing: mousse, panna cotta, macarons, cheesecake. Launching in Romanian supermarkets.",
+  audience: "18–34 in Romania, mostly urban, into food and lifestyle",
+  approach: "discovery",
+  currency: "EUR",
+  budget: 10_000,
+  creatorsTarget: 5,
+  videosPerCreator: 2,
+  feeRange: [800, 3000],
+  usage: "organic + 30 days paid usage",
+  maxRoyaltyPct: 10,
+  allowRecast: true,
+  senderName: "Ana",
+  status: "running",
+  createdAt: T0,
+  updatedAt: T0,
+  dealIds: ["sd1", "sd2", "sd3"],
+  spend: { agreed: 2350, inNegotiation: 2100, remaining: 5550, agreedCreators: 1, agreedVideos: 2, costPerVideo: 1175, projectedViews: 410_000, cpm: 5.7 },
+  log: [{ at: T0, change: "campaign created · €10,000 · 5 creators × 2 videos · €800–€3,000 per creator" }],
+};
+
+const sTerms = (fee: number): Terms => ({ fee, currency: "EUR", deliverables: ["2 TikTok videos (30–60s)"], usageMonths: 1, recastReuse: true, royaltyPct: 8, exclusivityDays: 0 });
+const sDeal = (id: string, creator: string, stage: DealStage, fee: number, extra: Partial<Deal>): Deal => ({
+  id, createdAt: T0, creator, handle: creator, platform: "tiktok", brand: "AURUM", brief: SAMPLE_CAMPAIGN.product,
+  limits: { currency: "EUR", targetFee: 2000, maxFee: 3000, deliverables: ["2 TikTok videos (30–60s)"], usageMonths: 1, recastReuse: true, maxRoyaltyPct: 10 },
+  status: stage === "agreed" ? "agreed" : stage === "declined" ? "walked" : "open", terms: sTerms(fee), messages: [], campaignId: "sample", stage, videos: 2, internal: [], ...extra,
+});
+export const SAMPLE_CAMPAIGN_DEALS: Deal[] = [
+  sDeal("sd1", "Sample creator A", "agreed", 2350, {
+    demographics: { source: "creator", ageRanges: [{ range: "18-24", pct: 38 }, { range: "25-34", pct: 41 }, { range: "35-44", pct: 14 }], gender: { female: 64, male: 36 }, topCountries: [{ code: "RO", pct: 88 }], topCities: [{ name: "București", pct: 31 }, { name: "Cluj-Napoca", pct: 9 }], avgViews: 210_000 },
+    valuation: { audienceMatch: 86, expectedViews: 205_000, fairFee: 2400, openingOffer: 1900, walkAway: 2700, rationale: ["79% of the audience is 18–34, 88% in Romania", "~205k views per video at our audience match", "€5.7 CPM, under the €7 campaign target"] },
+    internal: [
+      { at: T0, kind: "valuation", text: "86% audience match, ~205k expected views per video → fair €2,400, opening €1,900, walk-away €2,700." },
+      { at: T0, kind: "approval", text: "Creator asked €2,800. Asked for +€450 headroom → approved up to €2,350 for this one (budget room after reserve: €7,650)." },
+    ],
+    messages: [
+      { id: "m1", from: "agent", at: T0, subject: "AURUM × you: desserts worth sharing", text: "Salut! Sunt Ana, mă ocup de parteneriate la AURUM. Am văzut clipul cu tortul de ciocolată de săptămâna trecută și chiar ne-a convins: exact tonul ăsta îl căutam.\n\nLansăm în ianuarie o gamă de deserturi premium pentru împărțit și ne-ar plăcea să facem ceva împreună. Ca să-ți putem face o propunere care chiar are sens pentru tine, ne poți trimite un screenshot cu audiența ta (vârstă, gen, orașe)?\n\nMersi mult!\nAna" },
+      { id: "m2", from: "creator", at: T0, simulated: true, text: "Hey Ana! Sună bine. Îți las aici: 38% 18-24, 41% 25-34, 64% femei, 88% România, mai ales București și Cluj. Media pe clip e cam 210k." },
+      { id: "m3", from: "agent", at: T0, terms: sTerms(1900), text: "Super, mersi! Audiența ta e practic fix publicul nostru: aproape 80% între 18 și 34 de ani, majoritatea din orașe mari.\n\nPropunerea noastră: 2 clipuri TikTok, 1.900 €, plus 30 de zile în care putem promova clipurile. Cum ți se pare?" },
+      { id: "m4", from: "creator", at: T0, simulated: true, text: "Mersi! Pentru 2 clipuri de obicei cer 2.800 €, mai ales cu drept de promovare." },
+      { id: "m5", from: "agent", at: T0, terms: sTerms(2350), text: "Înțeleg perfect. Am vorbit cu echipa și am reușit să mai obțin puțin spațiu pentru colaborarea asta: putem merge până la 2.350 € pentru cele 2 clipuri, cu cele 30 de zile incluse. Sincer, e maximul pe care îl putem face în runda asta." },
+      { id: "m6", from: "creator", at: T0, simulated: true, text: "Ok, deal. Trimite-mi detaliile 🙌" },
+    ],
+  }),
+  sDeal("sd2", "Sample creator B", "negotiating", 2100, {
+    valuation: { audienceMatch: 71, expectedViews: 150_000, fairFee: 2100, openingOffer: 1700, walkAway: 2400, rationale: ["55% of the audience is 18–34", "strong engagement but 30% outside Romania"] },
+    internal: [{ at: T0, kind: "valuation", text: "71% audience match (30% of viewers outside RO) → fair €2,100, walk-away €2,400." }],
+    messages: [{ id: "n1", from: "agent", at: T0, text: "Salut! Sunt Ana de la AURUM…" }],
+  }),
+  sDeal("sd3", "Sample creator C", "awaiting_data", 0, { messages: [{ id: "o1", from: "agent", at: T0, text: "Salut! Sunt Ana de la AURUM…" }] }),
 ];

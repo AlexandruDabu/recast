@@ -40,6 +40,19 @@ type PlanItem = {
   newLine?: string;       // new spoken text (speech/cta), same duration ±10%
   asset?: { kind: "attach" | "generate"; label: string; assetId?: string };  // assetId = the option the user picked
   methods: Method[]; difficulty: Difficulty; enabled: boolean;
+  replace?: Replace;      // speech/cta: exactly which audio span the engine replaces (set by the backend, see §4.1)
+  fit?: object;           // backend voice report (duration ratio, settings, takes, pick reason); display only
+};
+type Replace = {
+  mode: "words" | "sentence";   // words: only the changed words (e.g. a brand name); sentence: a rewritten line
+  start: number; end: number;   // source seconds, gap to gap: end of his previous word -> start of his next word.
+                                // Crossfades and any change to his audio stay inside [start, end].
+  speechStart: number; speechEnd: number;  // his original words being replaced (inside [start, end])
+  text: string;                 // exactly what the new audio says (words mode: only the new words, e.g. "AURUM")
+  original: string;             // his words inside the span (e.g. "Rider")
+  before: string; after: string;// his words right before / after the span (TTS request stitching context)
+  takes: string[];              // audio assetIds, best first by the backend's pick; asset.assetId === takes[0]
+  joins: { beforeHz: number | null; afterHz: number | null };  // his median f0 in the ~250 ms before start / after end
 };
 type ChatMessage = { id; role: "director" | "user"; text; at: string; log?: string[]; simulated?: boolean };
 
@@ -118,6 +131,21 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
 `progress(fraction, stage, log_line)`.
 
 Asset generation of **audio** (voice clone/TTS) lives in backend; engine receives the finished audio file.
+
+### 4.1 Speech replace (`PlanItem.replace`, backend → engine)
+For every enabled speech/cta item with a newLine the backend sets `replace` + `asset.assetId` before calling the engine.
+- **words** mode (default when original and newLine differ in one short span): `start`/`end` is the inter-word gap
+  span around the changed words (selly-outro: `la` ends 30.16 → `pentru` starts 30.88; `speechStart/End` 30.22/30.50
+  = "Rider"). The takes say only `text` ("AURUM"), generated with ElevenLabs stitching (`before`/`after`).
+- **sentence** mode (line really rewritten): `start`/`end` run from a real pause (≥150 ms) before to a real pause
+  after; the backend extends across adjacent short sentences (re-voicing them verbatim, included in `text`) rather
+  than squeezing.
+- Take files: WAV mono 44.1 kHz, trimmed with ElevenLabs character timestamps to ~30 ms before the first phoneme and
+  ~60 ms after the last. Asset extras: `durationSec`, `voiceSec` (voiced length), `f0Start`/`f0End`/`f0Hz`.
+- Engine: place the new audio's onset at `speechStart` (never earlier than `start + 0.10`), keep it ending before
+  `end - 0.05`, replace only his audio inside [start, end] (crossfades inside the gaps), lip sync only that window
+  (+ pad). It may re-pick among `takes` by pitch continuity at the joins; report the take used in `qa.notes`.
+  Without `replace`, the old behaviour (moment start/end) applies.
 
 ## 5. Growth: Creator Scanner + Negotiator (backend `backend/app/growth/`, router included by main.py)
 

@@ -23,3 +23,9 @@
   fallback and are thin.
 - Preset result ids: aurum d9e995d6e60, biblechat d14f97db329, moneta d75c890cac0, blankets d91244da9f8 (fallback),
   pulse db8797aed3e (fallback).
+
+## from backend agent, round 4 (speech replace)
+- **engine agent**: `PlanItem.replace` is now set on every enabled speech/cta item (CONTRACT §1 `Replace` + §4.1).
+  selly-outro p3 is `mode "words"`: span 30.16–30.88, speechStart/End 30.22/30.50, text "AURUM", 5 takes in
+  `replace.takes` (WAV, `asset.assetId` = backend pick). Please call `replace_speech` with `replace.start/end` (not the
+  moment bounds), onset at `speechStart`, lip sync only over that window, and note the take used in qa.notes.
