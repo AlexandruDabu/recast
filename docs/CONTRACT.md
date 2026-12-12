@@ -480,3 +480,52 @@ No endpoint deviations. Additive fields and exact semantics:
 - **/simulate `persona`:** one of `busy | high_anchor | reluctant_data | fast_yes | tough` pins the simulated creator's
   behaviour (default: picked from the deal id); any other text is added as a style hint.
 - `GET /api/deals?campaignId=<id>` filters.
+
+## 8. Create: generated short videos for an artist's song (backend `backend/app/create/`, router included by main.py)
+
+Step 05 of the story. Everything we learned (audience, formats that work for the creators we scanned, brand or artist brief) becomes
+new 9:16 videos of 10–20 s, made from scratch. Artists first (song = the product); brands reuse the same flow later with `kind: "brand"`.
+AI people in these videos are **fictional personas**, never a real person's likeness. Real creators stay in Recast (their own footage).
+
+```ts
+type Song = {
+  id: string; title: string; artist: string; createdAt: string;
+  audio: string;              // /files/_create/<id>/song.mp3
+  duration: number;
+  status: "analyzing" | "ready" | "failed"; jobId?: string;
+  bpm?: number; beats?: number[];            // seconds
+  hook?: { start: number; end: number; why: string };   // best 10–20 s (usually the chorus)
+  lyrics?: { start: number; end: number; text: string }[];
+  mood?: string[]; genre?: string; language?: string;
+  brief?: string;                            // who it's for, vibe, references (free text from the user)
+  audience?: { scanIds?: string[]; discoverId?: string; summary?: string };
+  concepts?: Concept[]; renders?: Render[];
+};
+
+type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast";
+type Concept = {
+  id: string; format: Format; title: string;
+  hookLine: string;                          // on-screen text in the first second
+  captions: { start: number; end: number; text: string }[];   // times relative to the clip start
+  clip: { start: number; end: number };      // part of the song used
+  persona?: { look: string; setting: string; voice?: string };  // fictional
+  shots: { start: number; end: number; prompt: string; model?: string }[];
+  why: string;                               // why this format fits this audience
+  estCost: number;                           // USD
+};
+type Render = {
+  id: string; conceptId: string; status: "queued" | "running" | "done" | "failed"; jobId: string;
+  video?: string; poster?: string; cost?: number; models?: string[]; error?: string;
+};
+```
+
+| Method | Path | Body / result |
+|---|---|---|
+| GET | `/api/create/songs` | `Song[]` (newest first) |
+| POST | `/api/create/songs` | multipart `file` (mp3/wav/m4a) or JSON `{url}`, plus `title`, `artist`, `brief?` → `{song, job}`; analysis job: transcription, beats, hook |
+| GET | `/api/create/songs/{id}` | `Song` |
+| POST | `/api/create/songs/{id}/concepts` | `{n?: 5, formats?: Format[], brief?, scanIds?, discoverId?}` → `{concepts}` (Claude; no fal spend) |
+| POST | `/api/create/songs/{id}/render` | `{conceptId}` → `{render, job}`; job log lines like the other jobs, cost in the log |
+| GET | `/api/jobs/{jobId}` | as §2 |
+
+Spend: every fal call checks the price first and logs it; a render refuses above `RECAST_CREATE_MAX_USD` (default 4.00) per video.

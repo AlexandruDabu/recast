@@ -55,8 +55,8 @@ export default function Home() {
             </p>
             <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground">
               Recast is your influencer marketing team. It researches the market, finds and vets the right creators,
-              negotiates every deal inside your budget, then adapts the finished videos to new products, cities and
-              countries. No reshoot, and nobody can tell it was edited.
+              negotiates every deal inside your budget, adapts the finished videos to new products, cities and
+              countries, then generates the next wave of UGC itself. No reshoot, and nobody can tell it was edited.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -107,10 +107,10 @@ export default function Home() {
         <section id="story" className="scroll-mt-16 pb-16">
           <SectionLabel>the story · one launch, end to end</SectionLabel>
           <p className="mt-3 max-w-3xl text-[14px] text-muted-foreground">
-            Follow AURUM, a dessert brand launching in Romania, through all four steps. Every number below comes from a real
+            Follow AURUM, a dessert brand launching in Romania, through all five steps. Every number below comes from a real
             run, and every card opens that exact run.
           </p>
-          <div className="mt-6 grid gap-3 lg:grid-cols-[1fr_1fr_1fr_150px_1fr]">
+          <div className="mt-6 grid gap-3 md:grid-cols-3 xl:grid-cols-[1fr_1fr_1fr_130px_1fr_1fr]">
             {STORY.slice(0, 3).map((s) => (
               <StoryCard key={s.key} step={s} />
             ))}
@@ -120,6 +120,7 @@ export default function Home() {
               <p className="text-[11.5px] leading-snug text-muted-foreground">{CREATOR_STEP.line}</p>
             </div>
             <StoryCard step={STORY[3]} />
+            <StoryCard step={STORY[4]} />
           </div>
         </section>
 
@@ -133,7 +134,8 @@ export default function Home() {
                   <span className="text-2xl text-muted-foreground"> / {TEAM_JOBS.length}</span>
                 </div>
                 <p className="mt-2 text-[14px] text-muted-foreground">
-                  jobs of an influencer marketing team, handled. The one left is the creator&apos;s craft, and we keep it that way.
+                  jobs of an influencer marketing team, handled. The one left is the creator&apos;s hero video, and we keep it
+                  that way; everything around it, including the next wave of UGC, we make.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

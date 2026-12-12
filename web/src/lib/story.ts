@@ -1,6 +1,6 @@
 /** The product story: one campaign (AURUM) walked end to end with real data. Used by the homepage and the story bar. */
 
-export type StoryKey = "research" | "vet" | "negotiate" | "recast";
+export type StoryKey = "research" | "vet" | "negotiate" | "recast" | "create";
 
 export type StoryStep = {
   n: string;
@@ -56,6 +56,16 @@ export const STORY: StoryStep[] = [
     module: "studio",
     proof: ["new products, his hands stay live", "new script in his own voice", "any product · city · country"],
   },
+  {
+    n: "05",
+    key: "create",
+    verb: "Create",
+    title: "Make the next videos from scratch",
+    line: "With everything learned on the way (the audience, the formats that work, the brief), we generate short UGC-style videos for a song or a product: 10–20 s, captioned, on the beat, ready for TikTok and Instagram.",
+    href: "/create",
+    module: "create",
+    proof: ["the hook found in the song", "formats picked for the audience", "fictional creators, real song"],
+  },
 ];
 
 /** The one step that stays human. Sits between negotiate and recast. */
@@ -68,7 +78,8 @@ export const TEAM_JOBS: { job: string; us: boolean }[] = [
   { job: "outreach", us: true },
   { job: "rate negotiation", us: true },
   { job: "budget & CPM tracking", us: true },
-  { job: "content creation", us: false },
+  { job: "hero content: the creator's craft", us: false },
+  { job: "content at scale: UGC for every audience", us: true },
   { job: "localisation: city, country, language", us: true },
   { job: "re-use for the next product", us: true },
 ];
@@ -77,5 +88,6 @@ export function storyKeyFor(pathname: string, search: URLSearchParams): StoryKey
   if (pathname.startsWith("/scanner")) return search.get("mode") === "scan" || search.get("id") || search.get("job") ? "vet" : "research";
   if (pathname.startsWith("/negotiator")) return "negotiate";
   if (pathname.startsWith("/studio")) return "recast";
+  if (pathname.startsWith("/create")) return "create";
   return null;
 }
