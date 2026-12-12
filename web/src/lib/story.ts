@@ -52,7 +52,7 @@ export const STORY: StoryStep[] = [
     verb: "Recast",
     title: "Adapt the video anywhere",
     line: "Once the video exists, we re-make it for a new product, city or country: the products on the desk, the product in hand, the script and the voice. No reshoot.",
-    href: "/studio/selly-intro",
+    href: "/studio/selly-promo",
     module: "studio",
     proof: ["new products, his hands stay live", "new script in his own voice", "any product · city · country"],
   },

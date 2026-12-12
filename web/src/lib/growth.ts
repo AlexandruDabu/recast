@@ -35,8 +35,35 @@ export type ScanReport = {
   rate?: MoneyRange | null;
   /** what the views are worth to the brand at a CPM (settled views only) */
   value?: MoneyRange | null;
-  rateInputs?: { followers: number | null; medianViews: number | null; settledPosts: number; tier: string } | null;
+  rateInputs?: {
+    followers: number | null;
+    medianViews: number | null;
+    typicalViews?: number | null;
+    settledPosts: number;
+    tier: string;
+    sponsoredPosts?: number;
+    viewsFrom?: string;
+    viewsBasis?: ViewsBasis | null;
+  } | null;
 };
+
+/** how "typical views" was computed: pinned and <7-day posts dropped, then a 10% trimmed mean (n ≥ 10) or the median */
+export type ViewsBasis = {
+  n: number;
+  excludedPinned: number;
+  excludedFresh: number;
+  trimmed: number;
+  method: "trimmed_mean" | "median" | string;
+  median: number | null;
+  unsettled?: boolean;
+};
+
+export function viewsBasisText(b?: ViewsBasis | null): string {
+  if (!b) return "average of recent posts";
+  const how = b.method === "trimmed_mean" ? `trimmed mean (top & bottom 10% cut) of ${b.n} posts` : `median of ${b.n} posts`;
+  const out = [b.excludedPinned && `${b.excludedPinned} pinned`, b.excludedFresh && `${b.excludedFresh} under 7 days`].filter(Boolean).join(", ");
+  return `${how}${out ? `; excluded ${out}` : ""}${b.median != null ? `; median ${Intl.NumberFormat("en", { notation: "compact" }).format(b.median)}` : ""}${b.unsettled ? "; posts still fresh" : ""}`;
+}
 
 export type MoneyRange = { low: number; high: number; currency: string; basis: string };
 
@@ -329,6 +356,8 @@ export type CreatorHit = {
   avgViews: number | null;
   avgLikes: number | null;
   avgComments?: number | null;
+  /** avgViews is the typical value: see ViewsBasis */
+  viewsBasis?: ViewsBasis | null;
   engagement: number | null;
   /** "views" = likes ÷ views (TikTok, YouTube); "followers" = likes ÷ followers (Instagram hides views) */
   engagementBasis?: "views" | "followers";

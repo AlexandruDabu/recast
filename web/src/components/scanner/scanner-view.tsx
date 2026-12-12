@@ -8,7 +8,7 @@ import { ArrowRight, AtSign, Clapperboard, Eye, Handshake, Loader2, Radar, Shiel
 import { Frame, SectionLabel } from "@/components/hack/frame";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, pollJob, type Job } from "@/lib/api";
-import { compact, duration, SAMPLE_SCAN, type MoneyRange, type ScanReport, type ScanVideo } from "@/lib/growth";
+import { compact, duration, SAMPLE_SCAN, type MoneyRange, viewsBasisText, type ScanReport, type ScanVideo } from "@/lib/growth";
 import { cn } from "@/lib/utils";
 
 const STAGES = [
@@ -340,9 +340,10 @@ function ReportView({ r, sample }: { r: ScanReport; sample: boolean }) {
           )}
           {r.rateInputs && (
             <p className="font-mono text-[10.5px] text-muted-foreground/70">
-              {r.rateInputs.followers != null ? `${compact(r.rateInputs.followers)} followers` : "followers n/a"} · median{" "}
-              {r.rateInputs.medianViews != null ? compact(r.rateInputs.medianViews) : "n/a"} views over {r.rateInputs.settledPosts} settled posts · tier{" "}
-              {r.rateInputs.tier}
+              {r.rateInputs.followers != null ? `${compact(r.rateInputs.followers)} followers` : "followers n/a"} · typical{" "}
+              <span className="text-foreground/80">{compact(r.rateInputs.typicalViews ?? r.rateInputs.medianViews ?? 0)} views</span>{" "}
+              · {viewsBasisText(r.rateInputs.viewsBasis)} · tier {r.rateInputs.tier}
+              {r.rateInputs.sponsoredPosts ? ` · ${r.rateInputs.sponsoredPosts} brand deals seen` : ""}
             </p>
           )}
         </div>

@@ -36,6 +36,7 @@ import {
   type DiscoverResult,
   type Platform,
   type Range,
+  viewsBasisText,
 } from "@/lib/growth";
 import { useShortlist } from "@/lib/shortlist";
 import { cn } from "@/lib/utils";
@@ -387,7 +388,7 @@ function QueryBuilder({
               ))}
             </div>
           </Field>
-          <RangeField label="avg views / post" value={q.avgViews} onChange={(v) => set("avgViews", v)} />
+          <RangeField label="typical views / post" value={q.avgViews} onChange={(v) => set("avgViews", v)} />
           <RangeField label="avg likes / post" value={q.avgLikes} onChange={(v) => set("avgLikes", v)} />
           <div className="grid grid-cols-2 gap-3">
             <Field label="min engagement %">
@@ -748,7 +749,7 @@ function Results({
             <span className={head}>creator</span>
             <span className={head}>where</span>
             {sortBtn("followers", "followers")}
-            {sortBtn("avgViews", "avg views")}
+            {sortBtn("avgViews", "typical views")}
             {sortBtn("avgLikes", "avg likes")}
             {sortBtn("engagement", "er %")}
             <span className={cn(head, "text-right")}>last post</span>
@@ -876,7 +877,7 @@ function HitRow({
           {[h.country, h.language && `${h.language} lang`].filter(Boolean).join(" · ") || "—"}
         </span>
         <Metric v={h.followers} />
-        <Metric v={h.avgViews} hint={h.platform === "instagram" && h.avgViews == null ? "Instagram hides views" : undefined} />
+        <Metric v={h.avgViews} hint={h.platform === "instagram" && h.avgViews == null ? "Instagram hides views" : h.viewsBasis ? `typical views: ${viewsBasisText(h.viewsBasis)}` : undefined} />
         <Metric v={h.avgLikes} />
         <span
           className="text-right font-mono text-[12px] tabular-nums"

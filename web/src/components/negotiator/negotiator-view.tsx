@@ -510,7 +510,7 @@ function LicenseCard({ deal }: { deal: Deal }) {
       <div className="mt-4 flex gap-2">
         {l.terms.recastReuse && (
           <Link
-            href="/studio/selly-outro"
+            href="/studio/selly-promo"
             className="label-mono inline-flex items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[10px] text-primary-foreground hover:brightness-110"
           >
             <Clapperboard className="size-3" /> recast their video

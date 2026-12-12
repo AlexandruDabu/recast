@@ -18,7 +18,7 @@ const BOOT: LogLine[] = [
   { text: "› negotiate   6 creators · 3 signed · €5,200 · CPM €8.50", delay: 450 },
   { text: "✓ deals       closed inside budget", tone: "ok", delay: 350 },
   { text: "› creator     films the video (their job, not ours)", delay: 500 },
-  { text: "recast adapt ./selly-intro.mp4 --product AURUM", tone: "cmd", delay: 700 },
+  { text: "recast adapt ./selly-promo.mp4 --product AURUM", tone: "cmd", delay: 700 },
   { text: "› desk        6 products out · AURUM holiday set in · hands live", delay: 400 },
   { text: "› in hand     chips bag → AURUM truffle chips", delay: 350 },
   { text: "› voice       new script · his cloned voice · lips synced", delay: 350 },
@@ -192,7 +192,7 @@ export default function Home() {
             />
             <ModuleCard
               n="03"
-              href="/studio/selly-intro"
+              href="/studio/selly-promo"
               icon={<Clapperboard className="size-5" />}
               title="Recast Studio"
               status="online"
