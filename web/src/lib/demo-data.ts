@@ -1,6 +1,7 @@
 import type { Project } from "./types";
 import outroTranscript from "./fixtures/selly-outro.transcript.json";
 import introTranscript from "./fixtures/selly-intro.transcript.json";
+import introChipsTrack from "./fixtures/selly-intro.chips-track.json";
 
 /**
  * Demo fixtures. Transcripts are REAL (ElevenLabs Scribe on the clips).
@@ -137,7 +138,8 @@ export const PROJECTS: Project[] = [
         start: 0,
         end: 37.44,
         title: "Blue Chips bag (handheld)",
-        detail: "Held, waved and bent. Leaves frame at times. Needs AI video edit on short segments.",
+        detail: "Held, waved, bent and turned around. Tracked per frame (SAM 3 + CSRT gap fill). Needs AI video edit on short segments.",
+        track: introChipsTrack,
         methods: ["ai-video"],
         difficulty: "risky",
         confidence: 0.9,

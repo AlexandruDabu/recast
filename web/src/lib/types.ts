@@ -5,6 +5,9 @@ export type Method = "static" | "planar" | "text" | "voice" | "lipsync" | "ai-vi
 /** Normalized (0–1) box in frame coordinates. */
 export type Box = { label: string; x: number; y: number; w: number; h: number };
 
+/** One keyframe of a moving object's box (normalized, top-left origin). */
+export type TrackKey = { t: number; x: number; y: number; w: number; h: number };
+
 export type Moment = {
   id: string;
   lane: Lane;
@@ -16,6 +19,8 @@ export type Moment = {
   difficulty: Difficulty;
   confidence: number;
   boxes?: Box[];
+  /** per-frame box for moving objects (e.g. a handheld product), sparse; gaps = not visible */
+  track?: TrackKey[];
   /** linked moments that must stay consistent (e.g. spoken mention ↔ product) */
   links?: string[];
 };

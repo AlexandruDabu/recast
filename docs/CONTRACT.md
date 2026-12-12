@@ -16,8 +16,10 @@ type Moment = {
   title: string; detail: string;
   methods: Method[]; difficulty: Difficulty; confidence: number; // 0–1
   boxes?: Box[];          // where it is in frame (static items: one set; moving: first appearance)
+  track?: TrackKey[];     // MOVING objects (handheld products etc.): per-frame box, sparse; gaps = not visible
   links?: string[];       // ids of moments that must stay consistent
 };
+type TrackKey = { t: number; x: number; y: number; w: number; h: number }; // normalized, top-left origin, t in seconds
 type TranscriptLine = { start: number; end: number; text: string };
 type Pitch = { format; sponsor; product; claim; cta; audience; language: string; note?: string };
 

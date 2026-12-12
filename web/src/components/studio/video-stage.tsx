@@ -1,15 +1,17 @@
 "use client";
 
-import { forwardRef } from "react";
+import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, ScanLine, Volume2, VolumeX } from "lucide-react";
 import { Frame, Meta } from "@/components/hack/frame";
 import { Switch } from "@/components/ui/switch";
 import { LANES, timecode } from "@/lib/lanes";
-import type { Moment, Project } from "@/lib/types";
+import type { Moment, Project, TrackKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Props = {
   project: Project;
+  /** seconds to seek to once metadata is loaded (deep link ?t=) */
+  startAt?: number;
   time: number;
   playing: boolean;
   muted: boolean;
@@ -26,6 +28,7 @@ type Props = {
 export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStage(
   {
     project,
+    startAt = 0,
     time,
     playing,
     muted,
@@ -40,8 +43,32 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
   },
   ref,
 ) {
-  const active = project.moments.filter((m) => time >= m.start && time <= m.end);
-  const boxed = active.filter((m) => m.boxes?.length);
+  // frame-accurate time while playing (timeupdate only fires ~4×/s)
+  const el = useRef<HTMLVideoElement | null>(null);
+  const setRefs = useCallback(
+    (node: HTMLVideoElement | null) => {
+      el.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
+  );
+  const [rt, setRt] = useState(0);
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const loop = () => {
+      if (el.current) setRt(el.current.currentTime);
+      id = requestAnimationFrame(loop);
+    };
+    id = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
+  const t = playing ? rt : time;
+
+  const active = project.moments.filter((m) => t >= m.start && t <= m.end);
+  const boxed = active.filter((m) => m.boxes?.length && !m.track?.length);
+  const tracked = active.filter((m) => m.track?.length);
 
   return (
     <Frame
@@ -57,12 +84,15 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
     >
       <div className="relative aspect-video w-full overflow-hidden bg-black">
         <video
-          ref={ref}
+          ref={setRefs}
           src={project.video}
-          poster={project.poster}
+          poster={startAt > 0 ? undefined : project.poster}
           playsInline
           muted={muted}
-          preload="metadata"
+          preload={startAt > 0 ? "auto" : "metadata"}
+          onLoadedMetadata={(e) => {
+            if (startAt > 0) e.currentTarget.currentTime = startAt;
+          }}
           onClick={onTogglePlay}
           onTimeUpdate={(e) => onTime(e.currentTarget.currentTime)}
           onPlay={() => onPlayState(true)}
@@ -75,6 +105,12 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
           boxed.map((m) => (
             <MomentBoxes key={m.id} moment={m} selected={selectedId === m.id} onSelect={onSelect} />
           ))}
+
+        {overlays &&
+          tracked.map((m) => {
+            const b = boxAt(m.track!, t);
+            return b ? <TrackedBox key={m.id} moment={m} box={b} selected={selectedId === m.id} onSelect={onSelect} /> : null;
+          })}
 
         {/* HUD */}
         <div className="pointer-events-none absolute inset-0">
@@ -182,5 +218,68 @@ function MomentBoxes({
         </button>
       ))}
     </>
+  );
+}
+
+/** Box at time t: interpolate between close keyframes; null when the object isn't visible. */
+function boxAt(track: TrackKey[], t: number): TrackKey | null {
+  let lo = 0;
+  let hi = track.length - 1;
+  if (t < track[0].t - 0.05 || t > track[hi].t + 0.05) return null;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (track[mid].t <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  const a = track[lo];
+  const b = track[lo + 1];
+  if (!b || b.t - a.t > 0.25) return t - a.t <= 0.08 ? a : null;
+  const k = (t - a.t) / (b.t - a.t);
+  const l = (x: number, y: number) => x + (y - x) * k;
+  return { t, x: l(a.x, b.x), y: l(a.y, b.y), w: l(a.w, b.w), h: l(a.h, b.h) };
+}
+
+function TrackedBox({
+  moment,
+  box,
+  selected,
+  onSelect,
+}: {
+  moment: Moment;
+  box: TrackKey;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const lane = LANES[moment.lane];
+  const corner = "absolute size-3 border-current";
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(moment.id)}
+      title={moment.title}
+      style={{
+        left: `${box.x * 100}%`,
+        top: `${box.y * 100}%`,
+        width: `${box.w * 100}%`,
+        height: `${box.h * 100}%`,
+        color: lane.hex,
+        boxShadow: selected ? `0 0 0 1px ${lane.hex}, 0 0 22px -2px ${lane.hex}` : undefined,
+      }}
+      className={cn("absolute border border-dashed transition-[box-shadow]", lane.border, selected && "bg-primary/10")}
+    >
+      <span className={cn(corner, "-top-px -left-px border-t-2 border-l-2")} />
+      <span className={cn(corner, "-top-px -right-px border-t-2 border-r-2")} />
+      <span className={cn(corner, "-bottom-px -left-px border-b-2 border-l-2")} />
+      <span className={cn(corner, "-right-px -bottom-px border-r-2 border-b-2")} />
+      <span
+        className={cn(
+          "pointer-events-none absolute -top-[17px] left-[-1px] flex items-center gap-1 whitespace-nowrap px-1 font-mono text-[9px] leading-[16px] text-primary-foreground",
+          lane.fill,
+        )}
+      >
+        <span className="size-1.5 animate-pulse-dot rounded-full bg-primary-foreground" />
+        TRACK {lane.short} {moment.title}
+      </span>
+    </button>
   );
 }

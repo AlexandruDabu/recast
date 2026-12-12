@@ -37,7 +37,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
   const [mode, setMode] = useState<Mode>("connecting");
   const [analyzeJob, setAnalyzeJob] = useState<Job | null>(null);
 
-  const [time, setTime] = useState(0);
+  const startAt = Math.max(0, Number(search.get("t")) || 0);
+  const [time, setTime] = useState(startAt);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [overlays, setOverlays] = useState(true);
@@ -301,6 +302,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
           ) : (
             <VideoStage
               ref={videoRef}
+              startAt={startAt}
               project={project}
               time={time}
               playing={playing}
