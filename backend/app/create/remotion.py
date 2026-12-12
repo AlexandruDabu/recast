@@ -112,8 +112,9 @@ def lyric_captions(lines: list[dict], words: list[dict], s0: float, length: floa
     return caps
 
 
-def render(props: dict, rd: Path, log, out_name: str = "video.mp4", timeout: int = 900) -> Path:
-    props_path = rd / "props.json"
+def render(props: dict, rd: Path, log, out_name: str = "video.mp4", timeout: int = 900,
+           props_name: str = "props.json") -> Path:
+    props_path = rd / props_name
     props_path.write_text(json.dumps(props, ensure_ascii=False, indent=1))
     out = rd / out_name
     npx = shutil.which("npx") or "npx"

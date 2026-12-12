@@ -13,7 +13,7 @@ from ..config import FAL_KEY
 from ..jobs import JobFailed
 from .store import ROOT_DIR
 
-MAX_PER_VIDEO = float(os.getenv("RECAST_CREATE_MAX_USD", "4.00"))
+MAX_PER_VIDEO = float(os.getenv("RECAST_CREATE_MAX_USD", "5.00"))
 MAX_TOTAL = float(os.getenv("RECAST_CREATE_TOTAL_USD", "35.00"))
 PRICES = ROOT_DIR / "prices.json"
 LEDGER = ROOT_DIR / "spend.json"

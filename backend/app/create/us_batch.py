@@ -48,7 +48,7 @@ CONCEPTS = {
      "dark bob holds her phone up near the speaker and says 'trust me'; the guy and the blonde woman glance at each "
      "other with skeptical side-eye and a small eye-roll, half smiling. Small natural reactions, not acted, nobody "
      "looks into the lens. Same kitchen and the same three people throughout. No text.")},
-   {"secs": 6, "use": 4.6, "still": (
+   {"secs": 6, "use": 3.8, "still": (
      "The same three people in the same kitchen, same lighting and the same camera angle, a few seconds later: the "
      "song is playing and they love it. The blonde woman sings into the wooden spoon like a microphone, the guy has "
      "both arms up cheering, the woman with the dark bob laughs and points at the speaker with her phone in her hand. "

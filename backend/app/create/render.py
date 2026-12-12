@@ -1021,14 +1021,15 @@ def talk_drop(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter)
     duck, ramp = float(concept.get("duck", 0.14)), 0.2
     audio = rd / "audio.wav"
     _ff(["-i", str(voice), "-i", str(songp), "-filter_complex",
-         f"[0:a]atrim=end={cut:.4f},afade=t=out:st={max(0, cut - 0.06):.4f}:d=0.06,aresample=44100,"
+         f"[0:a]loudnorm=I=-15:TP=-2:LRA=11,atrim=end={cut:.4f},afade=t=out:st={max(0, cut - 0.06):.4f}:d=0.06,aresample=44100,"
          f"aformat=channel_layouts=stereo,apad[v];"
          f"[1:a]volume='if(lt(t,{cut - ramp:.4f}),{duck},if(lt(t,{cut:.4f}),{duck}+(1-{duck})*(t-{cut - ramp:.4f})/{ramp},1))'"
          f":eval=frame[s];[v][s]amix=inputs=2:normalize=0:duration=longest,atrim=end={L:.4f}[a]",
          "-map", "[a]", "-ac", "2", "-ar", "44100", str(audio)])
     job.log(f"sync: speech ends {speech_end:.2f}s; knob frame {f} -> cut at {cut:.3f}s (frame {int(round(cut * FPS))}); "
             f"song from {s0:.3f}s (ducked x{duck}) swells to full on the cut; length {L:.2f}s")
-    caps = [{"text": concept["hookLine"], "start": 0.0, "end": L, "style": "hook"}]
+    # the talker's face sits where the hook sticker goes: the hook lands after the drop, as the punchline
+    caps = [{"text": concept["hookLine"], "start": round(cut + 0.3, 3), "end": L, "style": "hook"}]
     caps += R.speech_captions(words, cut)
     props = {"duration": L, "audio": {"src": "audio.wav"},
              "shots": [{"src": "a_raw.mp4", "at": 0, "dur": cut},
