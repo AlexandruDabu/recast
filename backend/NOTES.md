@@ -241,6 +241,27 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
   - aux vb0de17d81e and caught v788ac77649: first stills rejected (aux looked staged/stock; caught had a fake camera
     UI + black bars), prompts rewritten; the regeneration hit fal "Exhausted balance" (old stills kept as *_v1).
 - STOPPED on fal "Exhausted balance" (2026-12-12). Ledger $14.11 of $35. No video calls made in this batch.
+- Resumed after the top-up; all four rendered, then fal locked again (ledger $24.56 of $35). Published to
+  web/public/demo/create/ (each with -contact.jpg, -drop.jpg, .jpg poster):
+  - ugc-1-outfit.mp4 (v7039a913ab) $2.30, cut 3.600 s = frame 108 on "bum".
+  - ugc-3-aux.mp4 (vb0de17d81e) $3.00, cut 4.600 s = frame 138; B trimmed to 3.8 s ($0 re-edit: the take turns posed late).
+  - ugc-4-caught.mp4 (v788ac77649) $1.90, drop on the shimmy (frame 59); `ugc-4-caught-alt.mp4` puts it on his look
+    to camera (frame 97, video_alt.mp4 / props_alt.json / sync_alt.json). User: "too hard" -> concept removed from
+    song.json, files kept. `store.public()` now hides renders whose concept is gone.
+  - ugc-6-recommend.mp4 (v488af97ba2) $4.60, speech ends 6.12 s, knob cut 6.200 s (measured onset 6.200 s);
+    hook moved after the drop (it covered his face); voice loudnorm'd (speech -16.4 LUFS, drop -10.2 LUFS).
+- /create order (createdAt of the last done render, ties broken by 1 s): recommend, aux, outfit, grwm.
+- User verdict on the batch: people look "TOO PERFECT, too AI". PAUSED (budget) before any v2 work. Brief for when
+  it resumes (no prompts written yet, no fal calls made):
+  - Look rules: ordinary faces, real skin (texture, blemishes, shine), imperfect hair, everyday clothes, light
+    makeup even "after"; phone front camera / mirror selfie, ugly mixed light (overhead bulb, lamp, phone flash),
+    slight overexposure, soft focus, mild noise, cluttered rooms; no cinematic light, no shallow depth of field.
+    Put this in the still prompts; pass `look: "phone"` in the Remotion props (web/remotion/types.ts).
+  - ugc-1-outfit-v2: keep shot A ($0). New B = nano-banana-pro/edit of still A (same face/room, less glam 10pm look),
+    Kling v4 i2v (full-body motion): one natural 360 spin then the "foot pop", phone up in the mirror, 5-6 s. Cut 3.6 s.
+  - us-3-grwm-v2: two ordinary friends in a small cluttered bathroom, one holding the phone in the mirror, harsh light,
+    mascara + laughing (Veo 3.1, faces); after the drop the same two walking a real night street, phone-height, shaky,
+    streetlight/shop light. Captions kept. Hard cut, no flash. Cap $5 each, one retry if visibly broken.
 
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers

@@ -68,7 +68,9 @@ def save_render(sid: str, r: dict) -> dict:
 
 def public(song: dict) -> dict:
     s = {k: v for k, v in song.items() if not k.startswith("_")}
-    s["renders"] = renders(song["id"])
+    cids = {c["id"] for c in song.get("concepts") or []}
+    # a concept removed from song.json takes its renders off /create too (the files stay on disk)
+    s["renders"] = [r for r in renders(song["id"]) if r.get("conceptId") in cids]
     return s
 
 
