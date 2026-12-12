@@ -68,3 +68,9 @@ Everything below is **pre-rendered**. Nothing on stage waits for a model.
 - Refresh after new renders (backend must be running on :8000):
   `.venv/bin/python docs/scripts/build_showcase.py && cd .deploy/web && vercel deploy --prod --yes`
 - Env on Vercel: `RECAST_SHOWCASE=1` (rewrites /api to the snapshot), `SHOWCASE_PASSWORD` (sensitive). Local dev sets neither, so nothing changes on :3000.
+
+## Bridge: hosted site runs the real pipeline on this laptop
+- Start (backend must be up on :8000): `docs/scripts/bridge.sh`. Keep it running; it keeps the Mac awake. Ctrl-C stops it.
+- It starts a guard on 127.0.0.1:8787 (requests need the secret in `.deploy/BRIDGE_SECRET.txt`, which Vercel holds as `RECAST_BRIDGE_SECRET`), a free Cloudflare quick tunnel (new URL each start), sets `RECAST_BRIDGE_URL` on Vercel and redeploys (~2 min).
+- Nav badge: `live · laptop` = real Director, renders, Scanner and Negotiator run here. `demo` = laptop off: saved data, Director replays finished versions.
+- Limits: uploads through the site max ~4.5 MB (use links for videos); new renders stream from the laptop (upload speed); fal must have credit for AI video / lip sync.

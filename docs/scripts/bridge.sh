@@ -43,11 +43,21 @@ for _ in $(seq 1 60); do
 done
 [ -n "$URL" ] || { echo "tunnel did not start; see $LOG"; exit 1; }
 SECRET=$(cat "$SECRET_FILE")
+# check through Cloudflare's DNS: the Mac caches "no such host" for brand-new tunnel names (and may prefer IPv6 it can't reach)
+HOST=${URL#https://}
+IP=""
 for _ in $(seq 1 30); do
-  curl -sf -m 5 -H "x-recast-bridge: $SECRET" "$URL/__bridge" >/dev/null && break
+  IP=$(dig +short "$HOST" A @1.1.1.1 | grep -E '^[0-9.]+$' | head -1)
+  [ -n "$IP" ] && break
   sleep 2
 done
-curl -sf -m 5 -H "x-recast-bridge: $SECRET" "$URL/api/health" >/dev/null || { echo "tunnel up but backend not reachable through it"; exit 1; }
+[ -n "$IP" ] || { echo "tunnel name never resolved; see $LOG"; exit 1; }
+via() { curl -4 -sf -m 8 --resolve "$HOST:443:$IP" -H "x-recast-bridge: $SECRET" "$URL$1" >/dev/null; }
+for _ in $(seq 1 30); do
+  via /__bridge && break
+  sleep 2
+done
+via /api/health || { echo "tunnel up but backend not reachable through it"; exit 1; }
 echo "bridge: tunnel up -> laptop backend"
 
 # 3. point the hosted site at this tunnel, redeploy
