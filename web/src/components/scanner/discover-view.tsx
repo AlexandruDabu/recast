@@ -38,10 +38,10 @@ import {
 import { useShortlist } from "@/lib/shortlist";
 import { cn } from "@/lib/utils";
 
-const PLATFORMS: { key: Platform; label: string; tone: string }[] = [
-  { key: "youtube", label: "YouTube", tone: "text-ember border-ember/50 bg-ember/10" },
+const PLATFORMS: { key: Platform; label: string; tone: string; soon?: boolean }[] = [
   { key: "tiktok", label: "TikTok", tone: "text-cyan border-cyan/50 bg-cyan/10" },
   { key: "instagram", label: "Instagram", tone: "text-magenta border-magenta/50 bg-magenta/10" },
+  { key: "youtube", label: "YouTube", tone: "text-ember border-ember/50 bg-ember/10", soon: true },
 ];
 const PLATFORM_TONE = Object.fromEntries(PLATFORMS.map((p) => [p.key, p.tone])) as Record<Platform, string>;
 const COUNTRIES = ["RO", "MD", "HU", "BG", "PL", "DE", "IT", "ES", "FR", "GB", "US"];
@@ -59,7 +59,7 @@ const EMPTY_QUERY: DiscoverQuery = {
   audience: "",
   country: "RO",
   languages: ["ro"],
-  platforms: ["youtube", "tiktok"],
+  platforms: ["tiktok", "instagram"],
   followers: [10_000, null],
   activeDays: 60,
   formats: ["long", "short"],
@@ -284,13 +284,16 @@ function QueryBuilder({
               <button
                 key={p.key}
                 type="button"
+                disabled={p.soon}
+                title={p.soon ? "coming soon" : undefined}
                 onClick={() => set("platforms", toggle(q.platforms, p.key))}
                 className={cn(
-                  "rounded-[3px] border px-2.5 py-1 font-mono text-[11px]",
+                  "rounded-[3px] border px-2.5 py-1 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-40",
                   q.platforms.includes(p.key) ? p.tone : "border-border text-muted-foreground hover:text-foreground",
                 )}
               >
                 {p.label}
+                {p.soon && <span className="ml-1 text-[9px]">soon</span>}
               </button>
             ))}
           </div>
