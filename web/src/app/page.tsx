@@ -51,7 +51,7 @@ export default function Home() {
         {/* HOW IT WORKS: five steps, one line each */}
         <section className="pb-16">
           <SectionLabel>how it works</SectionLabel>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_1fr_1fr]">
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_1fr]">
             {STORY.slice(0, 3).map((s) => (
               <Step key={s.key} step={s} />
             ))}
