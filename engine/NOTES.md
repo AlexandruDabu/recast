@@ -296,3 +296,31 @@ weight on the slate box with AURUM (hero choice, not an engine artifact).
   motion-blurred chip leaving the frame at 27.
 - Spend this round (fal): sync-2 $0.50, LatentSync probes ~$0.10, sync-3 x2 $2.67, CRUNCHO Kling $1.40 + refs $0.30
   (+ earlier nano-banana probes). Failed calls (storage 403, exhausted balance) were not billed.
+
+## Round 6
+- **Director-made ai-video items** (render r69429b297e: p1 bag → Chio, p2 label text, both `asset.kind: generate`
+  without an image): `api._ai_lead` merges a group into ONE Kling run; the lead carries every item's `change`
+  (label text folded into the bag prompt) and, without an image, all items' asset labels for the packshot. The
+  packshot prompt now asks for ONE product, front view only (the Director's label said "front and back packshots").
+  p1/p2 were `enabled: false` in the user's render (UI issue, the orchestrator fixes RECAST warnings).
+- Sentence-mode speech keys lip sync on the PRISTINE source crop (`face_source=src`), so re-rendering with a bag
+  swap reuses the cached sync-3 result ($0): confirmed on the Chio run.
+- Voice identity experiments (stopped by user decision; kept for reference, `projects/_engine/vc/`):
+  resemblyzer sim (standard / held-out intro) and ECAPA (standard / held-out); his outro vs intro = 0.978 / 0.93.
+  | candidate | sim | held-out | ECAPA | held-out | words |
+  | ElevenLabs v3 take S1 (clone v2) | 0.929 | 0.926 | 0.599 | 0.612 | 0.96 |
+  | Seed-VC v1 speech (22 kHz), ref = 27 s outro vocals | 0.947 | 0.932 | 0.784 | 0.738 | 1.00 |
+  | MiniMax clone + speech-02-hd (Romanian boost) | 0.931 | 0.922 | 0.645 | 0.591 | 1.00 |
+  | Chatterbox HD S2S | 0.907 | 0.893 | 0.703 | 0.664 | 1.00 |
+  The user heard Seed-VC as "still robotic"; chosen voices are ElevenLabs takes #2/#3. Seed-VC needs a separate
+  venv (`projects/_engine/vc/.venv`, torchaudio save patched to soundfile, F0 float32 on MPS).
+- Laptop has 8 GB RAM: run heavy local jobs one at a time, `OMP_NUM_THREADS=3`.
+- Round 6 renders (all full mode on `promo_bag10_fixed.mp4`, pitch lift off, sync-3, -19.8 LUFS), runner
+  `projects/_engine/intro_hero/run_promo_v2.py VOCAL ALIGNMENT|- OFFSET MODEL OUT` (OFFSET = clip time of the vocal's
+  sample 0; raw takes placed so speech starts ~0.9 s like his):
+  - chio-bag.mp4 (Director plan r69429b297e, $1.85, lip sync from cache), promo-final-v3a (voice #3 a55b1e54067),
+    promo-final-v3b (voice #2 seed 317909288 at 0.87 s; the user's Romanian pick), promo-final-en (line A, clone
+    "Recast · @selly", eleven_v3 seed 842922994 at 0.77 s; takes + scorer in `intro_hero/en_takes/`).
+  - Romanian R1 (comparison only): takes in `intro_hero/ro_takes/`, pick seed 11 (sim 0.912, Scribe 100 %); audio
+    built in `speech_v2_ro_11/`, sync-3 NOT run (fal balance exhausted). Resume: `run_promo_v2.py
+    projects/_engine/intro_hero/ro_takes/ro_11.wav - 0.82 fal-ai/sync-lipsync/v3 promo10_ro.mp4`.

@@ -14,7 +14,7 @@ from ..jobs import JobFailed
 from .store import ROOT_DIR
 
 MAX_PER_VIDEO = float(os.getenv("RECAST_CREATE_MAX_USD", "4.00"))
-MAX_TOTAL = float(os.getenv("RECAST_CREATE_TOTAL_USD", "14.00"))
+MAX_TOTAL = float(os.getenv("RECAST_CREATE_TOTAL_USD", "35.00"))
 PRICES = ROOT_DIR / "prices.json"
 LEDGER = ROOT_DIR / "spend.json"
 _lock = threading.Lock()
@@ -71,11 +71,19 @@ class Meter:
         if total_spent() + planned > MAX_TOTAL + 1e-6:
             raise JobFailed(f"would pass the Create fal budget (${total_spent():.2f} spent of ${MAX_TOTAL:.2f})")
 
-    def run(self, endpoint: str, args: dict, units: float, label: str) -> dict:
+    def run(self, endpoint: str, args: dict, units: float, label: str, rate: float | None = None,
+            rate_note: str = "") -> dict:
+        """rate: a documented lower unit price for these args (e.g. Veo 3.1 without audio is half the API's
+        with-audio price, per the model page); the pricing API is still checked first and both are logged."""
         import fal_client
         from .. import health
-        p = price(endpoint)
-        cost = estimate(endpoint, units)
+        p = dict(price(endpoint))
+        if rate is not None:
+            p["unitPrice"] = rate
+        cost = round(p["unitPrice"] * (units / 60.0 if p["unit"] == "minutes" else units), 4)
+        if rate is not None:
+            self.job.log(f"fal: {label}: pricing API ${price(endpoint)['unitPrice']}/{p['unit']}, "
+                         f"billed ${rate} ({rate_note})")
         with _lock:  # parallel shots: reserve before calling so the cap holds across threads
             if self.spent + self.reserved + cost > self.cap + 1e-6:
                 raise JobFailed(f"{label}: ${cost:.2f} would take this video to "

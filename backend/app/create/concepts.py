@@ -17,6 +17,15 @@ VEO_LITE_I2V = "fal-ai/veo3.1/lite/image-to-video"
 VEO_FAST_I2V = "fal-ai/veo3.1/fast/image-to-video"
 NANO = "fal-ai/nano-banana-pro"
 OMNI = "bytedance/omnihuman/v2"
+KLING_I2V = "kling/v4/image-to-video"  # round 10: real-speed motion; $0.157/s at 720p ($0.235 at 1080p)
+KLING_RES = "720p"  # the pricing API price is the 720p rate: do not change without changing the estimate
+CHAOS2_SEC = 8     # chaos-hook v2: ONE generated shot; the freeze is cut from it
+NANO_EDIT = "fal-ai/nano-banana-pro/edit"
+VEO_FLF = "fal-ai/veo3.1/first-last-frame-to-video"  # standard Veo 3.1: $0.20/s without audio (API lists $0.40 = with audio)
+VEO_STD_NOAUDIO = 0.20
+VEO_STD_I2V = "fal-ai/veo3.1/image-to-video"  # standard, 1080p, $0.20/s without audio
+CUT_SEC = 6       # cut-drop: each shot is generated at 6 s (Veo: 4/6/8) and trimmed in the edit
+REVEAL_SEC = 8    # reveal: one first->last-frame shot; the drop lands on the frame where the light opens up
 TALK_SEC = 4.0  # reaction: the persona's spoken line before the drop
 SKIT_SETUP = 6.0  # skit: the setup (its own SFX, no song) before the song drops
 CHAOS_SEC = 6.0   # chaos-hook: the generated chaos shot (cut one frame before the impact)
@@ -140,6 +149,18 @@ def est_cost(c: dict) -> float:
     if f == "skit":
         return round(spend.estimate(NANO, 1) + spend.estimate(VEO_FAST_I2V, spend.veo_seconds(SKIT_SETUP))
                      + spend.estimate(VEO_LITE_T2V, spend.veo_seconds(L)), 2)
+    if f == "moment":
+        return round(spend.estimate(NANO, 1) + VEO_STD_NOAUDIO * 8, 2)
+    if f == "talk-drop":
+        return round(spend.estimate(NANO, 1) + spend.estimate(NANO_EDIT, 1) + spend.estimate(VEO_STD_I2V, 8)
+                     + VEO_STD_NOAUDIO * 4, 2)
+    if f == "cut-drop":
+        return round(spend.estimate(NANO, 1) + spend.estimate(NANO_EDIT, 1)
+                     + sum(VEO_STD_NOAUDIO * int(x.get("secs", CUT_SEC)) for x in c["shots"][:2]), 2)
+    if f == "reveal":
+        return round(spend.estimate(NANO, 1) + spend.estimate(NANO_EDIT, 1) + VEO_STD_NOAUDIO * REVEAL_SEC, 2)
+    if f == "chaos-hook" and c.get("v") == 2:
+        return round(spend.estimate(NANO, 1) + spend.estimate(KLING_I2V, CHAOS2_SEC), 2)
     if f == "chaos-hook":
         return round(spend.estimate(VEO_FAST_T2V, spend.veo_seconds(CHAOS_SEC))
                      + spend.estimate(VEO_LITE_T2V, spend.veo_seconds(L - FREEZE_SEC)), 2)

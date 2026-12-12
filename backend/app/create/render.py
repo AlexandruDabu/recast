@@ -13,11 +13,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel
 
 from .. import storage
-from ..config import FFMPEG
+from ..config import FFMPEG, MODEL_VISION
 from ..jobs import Job, JobFailed
 from . import concepts as C
+from . import remotion as R
 from . import spend, store
 
 W, H, FPS = 720, 1280, 30
@@ -286,8 +288,9 @@ def run(job: Job, sid: str, rid: str) -> dict:
     try:
         concept = json.loads(json.dumps(concept))  # renderers may re-time captions (render-local)
         vid, audio, length = RENDERERS[concept["format"]](job, song, concept, rd, meter)
-        job.progress(0.92, "captions", "burning captions + mux")
-        _finish(job, rd, vid, audio, concept, length)
+        if not concept.get("_finished"):  # Remotion renderers deliver the finished edit themselves
+            job.progress(0.92, "captions", "burning captions + mux")
+            _finish(job, rd, vid, audio, concept, length)
     except Exception:
         r = storage.read_json(rd / "render.json")
         r.update(cost=round(meter.spent, 2), models=meter.models, seconds=round(time.time() - t))
@@ -515,4 +518,538 @@ def caught_dancing(job: Job, song: dict, concept: dict, rd: Path, meter: spend.M
     return vid, audio, L
 
 
-RENDERERS.update({"skit": skit, "chaos-hook": chaos_hook, "caught-dancing": caught_dancing})
+
+# ---------------------------------------------------------------- round 10: real-speed UGC, Remotion edit
+CAT_MOTION_RULES = ("Real smartphone footage at normal real-time speed (1x), never slow motion, not cinematic. "
+                    "Real animal weight and physics, the same animal and the same room in every frame. "
+                    "No people visible, no text, no logos, no phone or camera interface on screen.")
+
+
+def _kling(meter: spend.Meter, prompt: str, image_url: str, secs: int, label: str) -> str:
+    args = {"start_image_url": image_url, "prompt": prompt, "duration": int(secs), "resolution": C.KLING_RES}
+    return meter.run(C.KLING_I2V, args, int(secs), label)["video"]["url"]
+
+
+def _still_cached(meter: spend.Meter, prompt: str, rd: Path, label: str) -> str:
+    """First frame: one nano-banana-pro still, reused on re-runs (still.jpg + still.json with its fal URL)."""
+    meta = storage.read_json(rd / "still.json")
+    if meta and meta.get("url") and (rd / "still.jpg").exists():
+        return meta["url"]
+    out = meter.run(C.NANO, {"prompt": prompt, "aspect_ratio": "9:16", "resolution": "2K", "num_images": 1,
+                             "output_format": "jpeg"}, 1, label)
+    url = out["images"][0]["url"]
+    _dl(url, rd / "still.jpg")
+    storage.write_json(rd / "still.json", {"url": url, "prompt": prompt})
+    return url
+
+
+def _probe(p: Path) -> dict:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=width,height,r_frame_rate,nb_frames:format=duration", "-of", "json", str(p)],
+                       capture_output=True, text=True)
+    d = json.loads(r.stdout or "{}")
+    st = (d.get("streams") or [{}])[0]
+    num, den = (st.get("r_frame_rate") or "30/1").split("/")
+    return {"w": st.get("width"), "h": st.get("height"), "fps": float(num) / float(den or 1),
+            "dur": float((d.get("format") or {}).get("duration") or 0)}
+
+
+def motion_curve(video: Path) -> list[float]:
+    """Mean absolute frame difference per frame (small grey frames): where the picture moves most."""
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(str(video))
+    prev, out = None, []
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        g = cv2.cvtColor(cv2.resize(f, (180, 320)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        out.append(0.0 if prev is None else float(np.mean(np.abs(g - prev))))
+        prev = g
+    cap.release()
+    return out
+
+
+class _Pick(BaseModel):
+    frame: int
+    why: str
+
+
+def _ask_frame(job: Job, frames: list[tuple[int, Path]], what: str) -> _Pick:
+    from .. import llm
+    content: list = [{"type": "text", "text": f"These are numbered frames from one phone video. {what} "
+                                              f"Answer with the frame number shown above that frame."}]
+    for n, f in frames:
+        content += [{"type": "text", "text": f"frame {n}"}, llm.image_block(f)]
+    pick, _ = llm.structured(MODEL_VISION, "You pick frames for a video editor. Be precise.", content, _Pick,
+                             effort="medium", max_tokens=2000)
+    job.log(f"picture: picked frame {pick.frame}: {pick.why[:160]}")
+    return pick
+
+
+def visual_moment(job: Job, video: Path, rd: Path, what: str, lo: float = 1.5, hi_pad: float = 1.0) -> int:
+    """The frame of the shot's one clear moment (a leap at its height, a skid, an impact), found from the PICTURE:
+    a coarse pick over the whole clip, then a frame-exact pick around it (Claude vision), logged with the motion curve."""
+    info = _probe(video)
+    fps, n = info["fps"], _nframes(video)
+    curve = motion_curve(video)
+    qa = rd / "qa"
+    qa.mkdir(exist_ok=True)
+
+    def grab(idx: list[int], tag: str) -> list[tuple[int, Path]]:
+        out = []
+        for i in idx:
+            f = qa / f"{tag}_{i:04d}.jpg"
+            if not f.exists():
+                _ff(["-i", str(video), "-vf", f"select=eq(n\\,{i}),scale=360:-2", "-fps_mode", "passthrough",
+                     "-frames:v", "1", "-q:v", "4", str(f)])
+            out.append((i, f))
+        return out
+
+    a, b = int(lo * fps), max(int(lo * fps) + 1, n - int(hi_pad * fps))
+    coarse = list(range(a, b, max(1, (b - a) // 20)))
+    c = _ask_frame(job, grab(coarse, "coarse"), f"Pick the ONE frame closest to this moment: {what}").frame
+    c = min(max(c, a), b - 1)
+    fine = list(range(max(a, c - 9), min(b, c + 10), 2))
+    f = _ask_frame(job, grab(fine, "fine"), f"Pick the frame that shows this moment most clearly: {what}").frame
+    f = min(max(f, a), b - 1)
+    peak = a + max(range(b - a), key=lambda i: curve[a + i] if a + i < len(curve) else 0)
+    storage.write_json(qa / "moment.json", {"fps": fps, "frames": n, "coarse": c, "frame": f, "motionPeak": peak,
+                                            "curve": [round(x, 2) for x in curve]})
+    job.log(f"moment: frame {f} = {f / fps:.3f}s (motion peak at frame {peak})")
+    return f
+
+
+def song_hit(song: dict, t: float, window: float = 0.15) -> float:
+    """The real transient of the drop word/beat near t in the song (onset strength peak), for frame-exact sync."""
+    import librosa
+    import numpy as np
+    t0 = max(0.0, t - window - 0.3)
+    y, sr = librosa.load(str(store.sdir(song["id"]) / "song.mp3"), sr=44100, mono=True, offset=t0,
+                         duration=2 * window + 0.6)
+    env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=128)
+    ts = librosa.times_like(env, sr=sr, hop_length=128) + t0
+    m = np.abs(ts - t) <= window
+    return round(float(ts[m][np.argmax(env[m])]), 3)
+
+
+def _qa_sheets(rd: Path, out: Path, length: float, drop_t: float | None):
+    with R.local_lock():
+        _qa_sheets_(rd, out, length, drop_t)
+
+
+def _qa_sheets_(rd: Path, out: Path, length: float, drop_t: float | None):
+    _ff(["-ss", "1.0", "-i", str(out), "-frames:v", "1", "-q:v", "3", str(rd / "poster.jpg")])
+    n = max(1, int(length * 2))
+    _ff(["-i", str(out), "-vf", f"fps=2,scale=240:-2,tile=6x{(n + 5) // 6}:padding=4:margin=4", "-frames:v", "1",
+         str(rd / "contact.jpg")])
+    if drop_t is not None:  # the frames around the drop, numbered: QA for the sync
+        d = int(round(drop_t * FPS))
+        _ff(["-i", str(out), "-vf", f"select=between(n\\,{d - 3}\\,{d + 4}),scale=270:-2,"
+             f"drawtext=fontfile=/System/Library/Fonts/Menlo.ttc:text='%{{n}}':x=8:y=8:fontsize=22:fontcolor=yellow:"
+             f"box=1:boxcolor=black@0.6,tile=4x2:padding=4", "-frames:v", "1", "-q:v", "3", str(rd / "drop.jpg")])
+
+
+def chaos_hook_v2(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    """ONE real-speed animal shot (Kling v4 i2v from a nano-banana-pro first frame). The clear moment (a leap, a skid)
+    is found from the picture; the song is placed so its drop word hits that frame; the frame becomes a freeze still
+    with a punch-in, then the shot carries on. Edited in Remotion (hook sticker, drop flash/shake, karaoke lyrics)."""
+    shot = concept["shots"][0]
+    job.progress(0.05, "still", "first frame")
+    still = _still_cached(meter, shot["still"], rd, "first frame")
+    job.progress(0.15, "shot", f"one {C.CHAOS2_SEC}s shot on Kling v4 i2v")
+    raw = _cached(rd, "shot_raw.mp4", lambda: _kling(meter, f"{shot['prompt']} {CAT_MOTION_RULES}", still,
+                                                     C.CHAOS2_SEC, "chaos shot"))
+    info = _probe(raw)
+    job.log(f"shot: {info['w']}x{info['h']} @ {info['fps']:.2f} fps, {info['dur']:.2f}s")
+    job.progress(0.6, "moment", "finding the moment in the picture")
+    mom = storage.read_json(rd / "qa" / "moment.json")
+    if mom and mom.get("frame") is not None:  # re-edits reuse the pick (delete qa/moment.json to pick again)
+        f = int(mom["frame"])
+        job.log(f"moment: reusing frame {f}")
+    else:
+        f = visual_moment(job, raw, rd, shot["moment"])
+    fps = info["fps"]
+    t_m = round(f / fps, 4)
+    _frame(raw, f, rd / "freeze.png")
+    beat = 60.0 / (song.get("bpm") or 120)
+    freeze = round(min(1.0, 2 * beat), 3)
+    hit = song_hit(song, concept["drop"])
+    s0 = round(hit - t_m, 3)
+    if s0 < 0:
+        raise JobFailed(f"the moment ({t_m:.2f}s) comes before the song can reach its drop")
+    L = round(info["dur"] + freeze - 0.04, 3)
+    _song_part(song["id"], s0, L, rd / "audio.wav", fade_in=0.05, fade_out=0.35)
+    job.log(f"sync: moment frame {f} = {t_m:.3f}s; song from {s0:.3f}s so its drop at {hit:.3f}s lands on it; "
+            f"freeze {freeze:.2f}s; length {L:.2f}s")
+    scribe = storage.read_json(store.sdir(song["id"]) / "scribe.json") or []
+    words = R.words_for(scribe if isinstance(scribe, list) else scribe.get("words") or [], s0, s0 + L)
+    caps = R.lyric_captions(song.get("lyrics") or [], words, s0, L, drop_song=hit, min_start=0.3)
+    # lyric captions are on the song's clock = the output clock (the song keeps playing through the freeze)
+    hook = {"text": concept["hookLine"], "start": 0.0, "end": round(t_m, 3), "style": "hook"}
+    props = {"duration": L, "audio": {"src": "audio.wav"},
+             "shots": [{"src": "shot_raw.mp4", "at": 0, "dur": t_m},
+                       {"src": "freeze.png", "kind": "image", "at": t_m, "dur": freeze, "move": "punch-in"},
+                       {"src": "shot_raw.mp4", "at": round(t_m + freeze, 4), "dur": round(L - t_m - freeze, 4),
+                        "trimStart": t_m}],
+             "captions": [hook] + caps + ([{"text": concept["freezeJoke"], "start": t_m, "end": t_m + freeze,
+                                            "style": "joke"}] if concept.get("freezeJoke") else []),
+             "drop": {"t": t_m, "punch": 1.12},
+             "endCard": {"title": song.get("title") or "", "artist": song.get("artist") or "",
+                         "start": round(max(t_m + freeze + 0.5, L - 2.0), 2)}}
+    concept["_sync"] = {"momentFrame": f, "momentSec": t_m, "shotFps": fps, "outFrame": int(round(t_m * FPS)),
+                        "songDrop": hit, "songStart": s0, "freezeSec": freeze}
+    storage.write_json(rd / "sync.json", concept["_sync"])
+    job.progress(0.75, "edit", "Remotion edit")
+    try:
+        out = R.render(props, rd, job.log)
+    except JobFailed as e:  # fallback: the round-9 ffmpeg/libass edit from the same parts
+        job.log(f"{e}; falling back to the ffmpeg edit")
+        return _v2_ffmpeg(job, rd, raw, t_m, freeze, L, concept, caps)
+    _qa_sheets(rd, out, L, t_m)
+    concept["_finished"] = True
+    return out, rd / "audio.wav", L
+
+
+def _v2_ffmpeg(job: Job, rd: Path, raw: Path, t_m: float, freeze: float, L: float, concept: dict, caps: list):
+    full = rd / "shot30.mp4"
+    _fit(raw, full, L)
+    fm = int(round(t_m * FPS))
+    nf = int(round(freeze * FPS))
+    png = rd / "freeze.png"
+    vid = rd / "video_noaudio.mp4"
+    _ff(["-i", str(full), "-loop", "1", "-framerate", str(FPS), "-i", str(png), "-filter_complex",
+         f"[0:v]split=2[a][b];[a]trim=end_frame={fm},setpts=PTS-STARTPTS[pre];"
+         f"[1:v]scale={W}:{H},zoompan=z='1.04+0.18*on/{nf}':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+         f"s={W}x{H}:fps={FPS},fade=t=in:st=0:d=0.13:color=white,trim=end_frame={nf},setpts=PTS-STARTPTS[fr];"
+         f"[b]trim=start_frame={fm},setpts=PTS-STARTPTS[post];[pre][fr][post]concat=n=3:v=1:a=0,"
+         f"trim=duration={L:.3f}[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+         "-pix_fmt", "yuv420p", str(vid)])
+    concept["captions"] = [{"start": k["start"], "end": k["end"], "text": k["text"]} for k in caps]
+    concept["_hookEnd"] = t_m
+    return vid, rd / "audio.wav", L
+
+
+def _img_cached(meter: spend.Meter, endpoint: str, args: dict, rd: Path, name: str, label: str) -> str:
+    """A generated image kept as <name>.jpg + <name>.json (its fal URL): re-runs never pay twice."""
+    meta = storage.read_json(rd / f"{name}.json")
+    if meta and meta.get("url") and (rd / f"{name}.jpg").exists():
+        return meta["url"]
+    out = meter.run(endpoint, args, 1, label)
+    url = out["images"][0]["url"]
+    _dl(url, rd / f"{name}.jpg")
+    storage.write_json(rd / f"{name}.json", {"url": url, "prompt": args.get("prompt")})
+    return url
+
+
+def reveal_stills(meter: spend.Meter, shot: dict, rd: Path) -> tuple[str, str]:
+    """The hero frame (last frame, nano-banana-pro) first, then the 'before' frame edited FROM it (same person, car,
+    framing), so the shot starts and ends on the same world."""
+    end = _img_cached(meter, C.NANO, {"prompt": shot["still"], "aspect_ratio": "9:16", "resolution": "2K",
+                                      "num_images": 1, "output_format": "jpeg"}, rd, "end", "last frame")
+    start = _img_cached(meter, C.NANO_EDIT, {"prompt": shot["before"], "image_urls": [end], "aspect_ratio": "9:16",
+                                             "resolution": "2K", "num_images": 1, "output_format": "jpeg"},
+                        rd, "start", "first frame (edited from the last)")
+    return start, end
+
+
+def luma_curve(video: Path) -> list[float]:
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(str(video))
+    out = []
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        out.append(float(np.mean(cv2.cvtColor(cv2.resize(f, (90, 160)), cv2.COLOR_BGR2GRAY))))
+    cap.release()
+    return out
+
+
+def reveal_frame(video: Path, fps: float, lo: float = 0.8, hi_pad: float = 1.0) -> tuple[int, dict]:
+    """The frame where the picture opens into light (tunnel exit, blinds open), from the picture: the steepest rise
+    of mean brightness, then the first frame past halfway between the dark level before and the bright level after."""
+    import numpy as np
+    y = np.array(luma_curve(video))
+    k = np.convolve(y, np.ones(3) / 3, mode="same")
+    d = np.diff(k, prepend=k[0])
+    a, b = int(lo * fps), len(y) - int(hi_pad * fps)
+    j = a + int(np.argmax(d[a:b]))
+    w = int(0.5 * fps)
+    dark, bright = float(np.median(y[max(0, j - 2 * w):max(1, j - w // 2)])), float(np.median(y[j + w // 2:j + 2 * w]))
+    mid = dark + 0.5 * (bright - dark)
+    f = next((i for i in range(max(a, j - w), min(len(y), j + w)) if y[i] >= mid), j)
+    return f, {"steepest": j, "dark": round(dark, 1), "bright": round(bright, 1), "curve": [round(v, 1) for v in y]}
+
+
+def reveal(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    """ONE real-time shot that opens into light (Veo 3.1 standard first->last frame, no audio). The song is placed so
+    its drop lands on the frame where the light opens (found from the picture); Remotion edit: hook sticker until the
+    drop, a soft flash + small punch on it, end card. No karaoke (on-screen text is the concept's own, US English)."""
+    shot = concept["shots"][0]
+    job.progress(0.05, "stills", "last frame, then the first frame edited from it")
+    start, end = reveal_stills(meter, shot, rd)
+    job.progress(0.2, "shot", f"one {C.REVEAL_SEC}s shot on Veo 3.1 first-last-frame (no audio)")
+    secs = spend.veo_seconds(C.REVEAL_SEC)
+    raw = _cached(rd, "shot_raw.mp4", lambda: meter.run(C.VEO_FLF, {
+        "prompt": shot["prompt"], "first_frame_url": start, "last_frame_url": end, "aspect_ratio": "9:16",
+        "duration": f"{secs}s", "resolution": "1080p", "generate_audio": False,
+        "negative_prompt": "slow motion, cinematic, crossfade, dissolve, morphing, text, captions, logo, watermark, "
+                           "phone interface"}, secs, "reveal shot", rate=C.VEO_STD_NOAUDIO,
+        rate_note="Veo 3.1 without audio, model page")["video"]["url"])
+    info = _probe(raw)
+    job.log(f"shot: {info['w']}x{info['h']} @ {info['fps']:.2f} fps, {info['dur']:.2f}s")
+    fps = info["fps"]
+    mom = storage.read_json(rd / "qa" / "moment.json")
+    (rd / "qa").mkdir(exist_ok=True)
+    if mom and mom.get("frame") is not None:
+        f = int(mom["frame"])
+        job.log(f"reveal: reusing frame {f}")
+    else:
+        f, meta = reveal_frame(raw, fps)
+        storage.write_json(rd / "qa" / "moment.json", {"frame": f, "fps": fps, **meta})
+        job.log(f"reveal: light opens at frame {f} ({f / fps:.3f}s; steepest rise at {meta['steepest']}, "
+                f"luma {meta['dark']} -> {meta['bright']})")
+    t_x = round(f / fps, 4)
+    hit = song_hit(song, concept["drop"])
+    s0 = round(hit - t_x, 3)
+    if s0 < 0:
+        raise JobFailed(f"the reveal ({t_x:.2f}s) comes before the song can reach its drop")
+    L = round(info["dur"] - 0.02, 3)
+    _song_part(song["id"], s0, L, rd / "audio.wav", fade_in=0.25, fade_out=0.4)
+    job.log(f"sync: reveal frame {f} = {t_x:.3f}s; song from {s0:.3f}s so its drop at {hit:.3f}s lands on it")
+    caps = [{"text": concept["hookLine"], "start": 0.0, "end": round(t_x, 3), "style": "hook"}]
+    if concept.get("afterLine"):
+        caps.append({"text": concept["afterLine"], "start": round(t_x + 0.6, 3), "end": round(min(L, t_x + 3.0), 3),
+                     "style": "hook"})
+    props = {"duration": L, "audio": {"src": "audio.wav"},
+             "shots": [{"src": "shot_raw.mp4", "at": 0, "dur": L}],
+             "captions": caps,
+             "drop": {"t": t_x, **DROP_FX},
+             "endCard": {"title": song.get("title") or "", "artist": song.get("artist") or "",
+                         "start": round(min(L - 2.2, t_x + 1.5), 2)}}
+    concept["_sync"] = {"momentFrame": f, "momentSec": t_x, "shotFps": fps, "outFrame": int(round(t_x * FPS)),
+                        "songDrop": hit, "songStart": s0}
+    storage.write_json(rd / "sync.json", concept["_sync"])
+    job.progress(0.75, "edit", "Remotion edit")
+    try:
+        out = R.render(props, rd, job.log)
+    except JobFailed as e:
+        job.log(f"{e}; falling back to the ffmpeg edit")
+        _fit(raw, rd / "video_noaudio.mp4", L)
+        concept["captions"] = []
+        concept["_hookEnd"] = t_x
+        return rd / "video_noaudio.mp4", rd / "audio.wav", L
+    _qa_sheets(rd, out, L, t_x)
+    concept["_finished"] = True
+    return out, rd / "audio.wav", L
+
+
+DROP_FX = {"flash": False, "shake": False, "punch": 1.04}  # round 10: hard cut on the beat, small punch, no flash
+
+
+def _veo_std_i2v(meter: spend.Meter, prompt: str, image_url: str, secs: int, label: str) -> str:
+    return meter.run(C.VEO_STD_I2V, {
+        "prompt": prompt, "image_url": image_url, "aspect_ratio": "9:16", "duration": f"{secs}s",
+        "resolution": "1080p", "generate_audio": False,
+        "negative_prompt": "slow motion, cinematic, posing for the camera, morphing faces, extra people, text, "
+                           "captions, logo, watermark, phone interface"}, secs, label,
+        rate=C.VEO_STD_NOAUDIO, rate_note="Veo 3.1 without audio, model page")["video"]["url"]
+
+
+def cut_drop(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    """Two real-time shots, a hard cut ON the drop (before -> after). Shot B's still is edited FROM shot A's still so
+    the same people (faces, hair, outfits) carry across the cut. Veo 3.1 standard i2v, 1080p, no audio; the song is
+    the sound. Remotion: hook sticker until the cut, flash + punch on the cut frame, an optional small line after,
+    end card. shots[i].use = seconds of that shot in the edit; shots[i].trim = seconds skipped at its start."""
+    a, b = concept["shots"][0], concept["shots"][1]
+    job.progress(0.05, "stills", "shot A still, then shot B edited from it (same people)")
+    ua = _img_cached(meter, C.NANO, {"prompt": a["still"], "aspect_ratio": "9:16", "resolution": "2K",
+                                     "num_images": 1, "output_format": "jpeg"}, rd, "a", "still A")
+    ub = _img_cached(meter, C.NANO_EDIT, {"prompt": b["still"], "image_urls": [ua], "aspect_ratio": "9:16",
+                                          "resolution": "2K", "num_images": 1, "output_format": "jpeg"},
+                     rd, "b", "still B (from A)")
+    if concept.get("_stillsOnly"):
+        return None, None, 0
+    job.progress(0.2, "shots", f"two {C.CUT_SEC}s shots on Veo 3.1 standard i2v (no audio)")
+    with ThreadPoolExecutor(2) as ex:
+        fa = ex.submit(_cached, rd, "a_raw.mp4", lambda: _veo_std_i2v(meter, a["prompt"], ua,
+                                                                      int(a.get("secs", C.CUT_SEC)), "shot A"))
+        fb = ex.submit(_cached, rd, "b_raw.mp4", lambda: _veo_std_i2v(meter, b["prompt"], ub,
+                                                                      int(b.get("secs", C.CUT_SEC)), "shot B"))
+        ra, rb = fa.result(), fb.result()
+    ia, ib = _probe(ra), _probe(rb)
+    job.log(f"shots: A {ia['w']}x{ia['h']} @ {ia['fps']:.0f} fps {ia['dur']:.2f}s; B {ib['dur']:.2f}s")
+    ta, tb = float(a.get("trim", 0.0)), float(b.get("trim", 0.0))
+    cut = round(min(float(a.get("use", 4.5)), ia["dur"] - ta), 4)
+    blen = round(min(float(b.get("use", 4.5)), ib["dur"] - tb - 0.02), 4)
+    L = round(cut + blen, 3)
+    hit = song_hit(song, concept["drop"])
+    s0 = round(hit - cut, 3)
+    if s0 < 0:
+        raise JobFailed(f"the cut ({cut:.2f}s) comes before the song can reach its drop")
+    _song_part(song["id"], s0, L, rd / "audio.wav", fade_in=0.25, fade_out=0.4)
+    job.log(f"sync: cut at {cut:.3f}s (frame {int(round(cut * FPS))}); song from {s0:.3f}s so its drop at "
+            f"{hit:.3f}s lands on the cut; length {L:.2f}s")
+    caps = [{"text": concept["hookLine"], "start": 0.0, "end": L if concept.get("hookAll") else cut, "style": "hook"}]
+    if concept.get("afterLine"):
+        caps.append({"text": concept["afterLine"], "start": round(cut + 0.5, 3), "end": L, "style": "hook"})
+    props = {"duration": L, "audio": {"src": "audio.wav"},
+             "shots": [{"src": "a_raw.mp4", "at": 0, "dur": cut, "trimStart": ta},
+                       {"src": "b_raw.mp4", "at": cut, "dur": blen, "trimStart": tb}],
+             "captions": caps,
+             "drop": {"t": cut, **DROP_FX},
+             "endCard": {"title": song.get("title") or "", "artist": song.get("artist") or "",
+                         "start": round(max(cut + 1.0, L - 2.2), 2)}}
+    concept["_sync"] = {"cutSec": cut, "outFrame": int(round(cut * FPS)), "songDrop": hit, "songStart": s0}
+    storage.write_json(rd / "sync.json", concept["_sync"])
+    job.progress(0.75, "edit", "Remotion edit")
+    try:
+        out = R.render(props, rd, job.log)
+    except JobFailed as e:
+        job.log(f"{e}; falling back to the ffmpeg edit")
+        _fit(ra, rd / "a.mp4", cut, start=ta)
+        _fit(rb, rd / "b.mp4", blen, start=tb)
+        vid = rd / "video_noaudio.mp4"
+        _ff(["-i", str(rd / "a.mp4"), "-i", str(rd / "b.mp4"), "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+             "-map", "[v]", "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", str(vid)])
+        concept["captions"] = [{"start": k["start"], "end": k["end"], "text": k["text"]} for k in caps[1:]]
+        concept["_hookEnd"] = cut
+        return vid, rd / "audio.wav", L
+    _qa_sheets(rd, out, L, cut)
+    concept["_finished"] = True
+    return out, rd / "audio.wav", L
+
+
+def moment(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    """ONE real-time shot (Veo 3.1 standard i2v, 8 s, no audio) from a nano-banana-pro still; the drop lands on the
+    frame where the shot's moment starts (picked from the PICTURE, Claude vision coarse + fine); no freeze, no flash."""
+    shot = concept["shots"][0]
+    job.progress(0.05, "still", "first frame")
+    ua = _img_cached(meter, C.NANO, {"prompt": shot["still"], "aspect_ratio": "9:16", "resolution": "2K",
+                                     "num_images": 1, "output_format": "jpeg"}, rd, "a", "still")
+    if concept.get("_stillsOnly"):
+        return None, None, 0
+    job.progress(0.2, "shot", "one 8 s shot on Veo 3.1 standard i2v (no audio)")
+    raw = _cached(rd, "a_raw.mp4", lambda: _veo_std_i2v(meter, shot["prompt"], ua, 8, "the shot"))
+    info = _probe(raw)
+    fps = info["fps"]
+    mom = storage.read_json(rd / "qa" / "moment.json")
+    if mom and mom.get("frame") is not None:
+        f = int(mom["frame"])
+        job.log(f"moment: reusing frame {f}")
+    else:
+        f = visual_moment(job, raw, rd, shot["moment"], lo=float(shot.get("lo", 1.5)))
+    t = round(f / fps, 4)
+    hit = song_hit(song, concept["drop"])
+    s0 = round(hit - t, 3)
+    if s0 < 0:
+        raise JobFailed(f"the moment ({t:.2f}s) comes before the song can reach its drop")
+    L = round(info["dur"] - 0.02, 3)
+    _song_part(song["id"], s0, L, rd / "audio.wav", fade_in=0.25, fade_out=0.4)
+    job.log(f"sync: moment frame {f} = {t:.3f}s; song from {s0:.3f}s so its drop at {hit:.3f}s lands on it")
+    props = {"duration": L, "audio": {"src": "audio.wav"}, "shots": [{"src": "a_raw.mp4", "at": 0, "dur": L}],
+             "captions": [{"text": concept["hookLine"], "start": 0.0, "end": L, "style": "hook"}],
+             "drop": {"t": t, **DROP_FX},
+             "endCard": {"title": song.get("title") or "", "artist": song.get("artist") or "",
+                         "start": round(max(t + 1.0, L - 2.2), 2)}}
+    concept["_sync"] = {"momentFrame": f, "momentSec": t, "shotFps": fps, "outFrame": int(round(t * FPS)),
+                        "songDrop": hit, "songStart": s0}
+    storage.write_json(rd / "sync.json", concept["_sync"])
+    job.progress(0.75, "edit", "Remotion edit")
+    out = R.render(props, rd, job.log)
+    _qa_sheets(rd, out, L, t)
+    concept["_finished"] = True
+    return out, rd / "audio.wav", L
+
+
+def talk_drop(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    """A person talks to camera (Veo 3.1 standard i2v WITH audio = his voice + lip sync), the song low under him;
+    on the drop (the frame his hand turns the volume up, picked from the picture after he stops talking) the voice
+    ends, the song swells to full and we cut to shot B (same person, edited still, no audio). Spoken captions come
+    from Scribe word timings."""
+    from ..voicetake import _scribe
+    a, b = concept["shots"][0], concept["shots"][1]
+    job.progress(0.05, "stills", "still A, then still B edited from it")
+    ua = _img_cached(meter, C.NANO, {"prompt": a["still"], "aspect_ratio": "9:16", "resolution": "2K",
+                                     "num_images": 1, "output_format": "jpeg"}, rd, "a", "still A")
+    ub = _img_cached(meter, C.NANO_EDIT, {"prompt": b["still"], "image_urls": [ua], "aspect_ratio": "9:16",
+                                          "resolution": "2K", "num_images": 1, "output_format": "jpeg"},
+                     rd, "b", "still B (from A)")
+    if concept.get("_stillsOnly"):
+        return None, None, 0
+    job.progress(0.2, "shots", "talking shot (Veo 3.1 standard + audio) and the after shot (no audio)")
+    sa, sb = int(a.get("secs", 8)), int(b.get("secs", 4))
+    with ThreadPoolExecutor(2) as ex:
+        fa = ex.submit(_cached, rd, "a_raw.mp4", lambda: meter.run(C.VEO_STD_I2V, {
+            "prompt": a["prompt"], "image_url": ua, "aspect_ratio": "9:16", "duration": f"{sa}s",
+            "resolution": "1080p", "generate_audio": True,
+            "negative_prompt": "music, background music, slow motion, subtitles, captions, text, logo, watermark"},
+            sa, "talking shot (with audio)")["video"]["url"])
+        fb = ex.submit(_cached, rd, "b_raw.mp4", lambda: _veo_std_i2v(meter, b["prompt"], ub, sb, "after shot"))
+        ra, rb = fa.result(), fb.result()
+    ia, ib = _probe(ra), _probe(rb)
+    fps = ia["fps"]
+    voice = rd / "voice.wav"
+    if not voice.exists():
+        _ff(["-i", str(ra), "-vn", "-ac", "1", "-ar", "44100", str(voice)])
+    words = storage.read_json(rd / "qa" / "speech.json")
+    (rd / "qa").mkdir(exist_ok=True)
+    if words is None:
+        text, words = _scribe(voice)
+        storage.write_json(rd / "qa" / "speech.json", words)
+        job.log(f"speech: {text!r}")
+    speech_end = words[-1]["end"] if words else 0.0
+    mom = storage.read_json(rd / "qa" / "moment.json")
+    if mom and mom.get("frame") is not None:
+        f = int(mom["frame"])
+        job.log(f"knob: reusing frame {f}")
+    else:
+        f = visual_moment(job, ra, rd, a["moment"], lo=max(1.0, speech_end - 0.4), hi_pad=0.1)
+    cut = round(max(f / fps, speech_end + 0.08), 4)
+    cut = min(cut, round(ia["dur"] - 0.1, 4))
+    tb = float(b.get("trim", 0.0))
+    blen = round(min(float(b.get("use", 3.5)), ib["dur"] - tb - 0.02), 4)
+    L = round(cut + blen, 3)
+    hit = song_hit(song, concept["drop"])
+    s0 = round(hit - cut, 3)
+    if s0 < 0:
+        raise JobFailed(f"the knob turn ({cut:.2f}s) comes before the song can reach its drop")
+    songp = _song_part(song["id"], s0, L, rd / "song_part.wav", fade_in=0.3, fade_out=0.4)
+    duck, ramp = float(concept.get("duck", 0.14)), 0.2
+    audio = rd / "audio.wav"
+    _ff(["-i", str(voice), "-i", str(songp), "-filter_complex",
+         f"[0:a]atrim=end={cut:.4f},afade=t=out:st={max(0, cut - 0.06):.4f}:d=0.06,aresample=44100,"
+         f"aformat=channel_layouts=stereo,apad[v];"
+         f"[1:a]volume='if(lt(t,{cut - ramp:.4f}),{duck},if(lt(t,{cut:.4f}),{duck}+(1-{duck})*(t-{cut - ramp:.4f})/{ramp},1))'"
+         f":eval=frame[s];[v][s]amix=inputs=2:normalize=0:duration=longest,atrim=end={L:.4f}[a]",
+         "-map", "[a]", "-ac", "2", "-ar", "44100", str(audio)])
+    job.log(f"sync: speech ends {speech_end:.2f}s; knob frame {f} -> cut at {cut:.3f}s (frame {int(round(cut * FPS))}); "
+            f"song from {s0:.3f}s (ducked x{duck}) swells to full on the cut; length {L:.2f}s")
+    caps = [{"text": concept["hookLine"], "start": 0.0, "end": L, "style": "hook"}]
+    caps += R.speech_captions(words, cut)
+    props = {"duration": L, "audio": {"src": "audio.wav"},
+             "shots": [{"src": "a_raw.mp4", "at": 0, "dur": cut},
+                       {"src": "b_raw.mp4", "at": cut, "dur": blen, "trimStart": tb}],
+             "captions": caps, "drop": {"t": cut, **DROP_FX},
+             "endCard": {"title": song.get("title") or "", "artist": song.get("artist") or "",
+                         "start": round(max(cut + 0.8, L - 2.2), 2)}}
+    concept["_sync"] = {"cutSec": cut, "outFrame": int(round(cut * FPS)), "knobFrame": f, "speechEnd": speech_end,
+                        "songDrop": hit, "songStart": s0}
+    storage.write_json(rd / "sync.json", concept["_sync"])
+    job.progress(0.75, "edit", "Remotion edit")
+    out = R.render(props, rd, job.log)
+    _qa_sheets(rd, out, L, cut)
+    concept["_finished"] = True
+    return out, audio, L
+
+
+def chaos_hook_any(job: Job, song: dict, concept: dict, rd: Path, meter: spend.Meter):
+    return (chaos_hook_v2 if concept.get("v") == 2 else chaos_hook)(job, song, concept, rd, meter)
+
+
+RENDERERS.update({"skit": skit, "chaos-hook": chaos_hook_any, "caught-dancing": caught_dancing,
+                  "reveal": reveal, "cut-drop": cut_drop,
+                  "moment": moment, "talk-drop": talk_drop})

@@ -239,6 +239,25 @@ def _ai_groups(items: list[dict], moments: dict) -> list[list[dict]]:
     return groups
 
 
+def _ai_lead(g: list[dict]) -> dict:
+    """One Kling run for the whole group: the lead item carries every item's requested change (the label text of
+    p2 folded into the bag prompt of p1) and, when no image is attached, every item's product description for the
+    generated packshot. Cost is confirmed if ANY item of the group confirmed it."""
+    lead = dict(g[0], confirmCost=any(bool(it.get("confirmCost")) for it in g))
+    changes = [str(it.get("change") or "").strip() for it in g]
+    lead["change"] = " ".join(dict.fromkeys(c for c in changes if c))
+    if not (lead.get("asset") or {}).get("assetId"):
+        labels = [str((it.get("asset") or {}).get("label") or "").strip() for it in g
+                  if not (it.get("asset") or {}).get("assetId")]
+        labels = list(dict.fromkeys(x for x in labels if x))
+        if labels:
+            lead["asset"] = dict(lead.get("asset") or {"kind": "generate"}, label="; ".join(labels))
+    if len(g) > 1:
+        lead["aiVideo"] = {**{k: v for it in g[::-1] for k, v in (it.get("aiVideo") or {}).items()},
+                           **(g[0].get("aiVideo") or {})}
+    return lead
+
+
 def _frame_range(group: dict, info: dict) -> tuple[int, int] | None:
     fps, n = info["fps"], info["nb_frames"]
     f0, f1 = int(round(group["start"] * fps)), int(round(group["end"] * fps))
@@ -371,7 +390,7 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
     for gi, g in enumerate(ai_groups):
         a, b = step / n_steps, (step + 1) / n_steps
         step += 1
-        lead = dict(g[0], confirmCost=any(bool(it.get("confirmCost")) for it in g))
+        lead = _ai_lead(g)
         ids = ", ".join(it["id"] for it in g)
         m = moments.get(lead.get("momentId"), {})
         log(f"ai-video repaint #{gi + 1}: items {ids} ({m.get('title', lead.get('momentId'))})", a, "ai-video")

@@ -189,6 +189,59 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
      content check (partner_validation_failed).
   5. ffmpeg 9 has no -vsync (use -fps_mode); librosa can't read mp4 (extract wav first) — both fixed.
 
+## Create round 10 — real-speed UGC, one video at a time (user approves each)
+- Bake-off cancelled by the user after the 2 first-frame stills ($0.30, renderId "bakeoff",
+  `projects/_create/bakeoff/{cat,dad}.jpg`, tool `python -m backend.app.create.bakeoff`). No bake-off videos made.
+- Models on fal now (pricing API + model pages): Sora 2 = DEPRECATED on fal (no price, not callable);
+  Seedance 2.5 i2v $0.0214/1k tokens (~$0.22/s 480p, $0.47/s 720p, $1.16/s 1080p); Kling v4 i2v $0.157/s 720p,
+  $0.235/s 1080p; Veo 3.1 standard $0.20/s no audio, $0.40/s with audio; MiniMax H3 $0.05/s. The pricing API gives
+  one price per endpoint (Kling: the 720p rate): keep `KLING_RES = "720p"` or the estimate is wrong.
+- cat-v2 (first video): concept `ccatzoom01` on motans-jackpot ("pisica mea după ce iese din litieră"), render
+  `v92411e8185`, Kling v4 i2v 8 s 720p from the bakeoff cat still = $1.26. Picture pick: frame 139 of 24 fps
+  (5.792 s, cat airborne over the couch arm) -> output frame 174; song from 49.705 s so "bum" (onset 55.497 s) lands
+  on it: measured audio onset in the final file 5.793 s (1 ms). Freeze 2 beats (0.976 s), punch-in. 8.98 s, 1080x1920,
+  -14 LUFS. Remotion edit ~40-120 s. Out: web/public/demo/create/cat-v2.mp4 (+ -contact.jpg, -drop.jpg, .jpg).
+- Code: `render.chaos_hook_v2` (concept `v: 2`), `_kling`, `_still_cached`, `visual_moment` (Claude vision coarse +
+  fine pick, motion curve logged in qa/moment.json; re-edits reuse the pick), `song_hit` (onset peak),
+  `create/remotion.py` (`lyric_captions` with Scribe word timings, drop word starts ON the drop frame, merges a
+  countdown, skips half sentences; `render` = CLI, ffmpeg/libass fallback `_v2_ffmpeg`). `run()` skips the libass
+  burn when the renderer set `_finished`.
+- Create ledger: $9.76 of $14.00.
+- What I'd change on cat-v2: during the run the cat is tiny near the window (2.5-5 s), so a closer framing or a
+  shorter run; the close-up cat at the end reads lighter/browner than the grey tabby at the start; the freeze frame
+  is motion-blurred (real, but less crisp).
+
+## Create round 10b — US UGC (one video at a time; the user approves each)
+- Direction: aesthetic US TikTok, English lowercase on-screen text, no Romanian karaoke; song stays motans-jackpot
+  ("bum" onset 55.497 s is the drop), end card "Jackpot · The Motans". cat-v2 was rejected; the cat concept is dropped.
+- New formats in render.py: `cut_drop` (two Veo 3.1 standard i2v shots, still B = nano-banana-pro/edit of still A for
+  the same people, hard cut on the drop) and `reveal` (Veo 3.1 first-last-frame, drop on the steepest brightness
+  rise). Both edit in Remotion (`--concurrency=2`: 8 GB laptop), libass only as a fallback. `_img_cached` keeps
+  generated stills + their fal URL. spend.Meter.run(rate=...) bills Veo without audio at $0.20/s (pricing API lists
+  the with-audio $0.40; both logged). RECAST_CREATE_TOTAL_USD default is now 20.
+- us-3-grwm (video 3, done first on the user's order): concept `cus3grwm01`, render `v5930c516a0`. Stills: A t2i,
+  then 2 edits (tried a front view; the edit model keeps the mirror composition, v3 = closer, mirror fills the frame),
+  B = edit of the first A. Shots A/B 6 s each, used 4.5 + 4.5 s. Cut at 4.500 s = frame 135; measured song drop in the
+  final file 4.502 s. 9.0 s, 1080x1920, -14 LUFS. Cost $3.00 (4 stills $0.60 + 2 x $1.20). Out:
+  web/public/demo/create/us-3-grwm.mp4 (+ -contact.jpg, -drop.jpg, .jpg).
+- Drive (video 1, `reveal`) is coded but paused: no fal call made for it yet.
+- Create ledger: $12.76 of $20.00.
+
+## Create round 10c — US UGC batch of 4 (user approved all at once)
+- Rules applied: no white flash (DROP_FX = hard cut + punch 1.04, no shake); mirror stills from text with the phone
+  in hand; shot B still = edit of shot A still; no readable/garbled text; gentle real-time motion; lowercase US text.
+- New renderers: `moment` (one Veo std 8 s shot, drop on the frame picked from the picture) and `talk-drop` (Veo std
+  WITH audio for his line, Scribe -> spoken karaoke captions, knob frame picked from the picture after the speech,
+  song ducked x0.14 under the voice and swelling to full on the cut). `cut_drop` gained `secs` per shot and `hookAll`.
+  Remotion + QA sheets run under a file lock (`remotion.local_lock`, projects/_create/local.lock): one at a time.
+- Concepts + stills: `python -m backend.app.create.us_batch stills [outfit aux caught recommend]`, then
+  `... us_batch render [keys]` (render ids in projects/_create/batch4.json).
+  - outfit v7039a913ab: stills OK (mirror selfie, phone visible, same room). Ready for video.
+  - recommend v488af97ba2: stills OK after a text-removal edit (console/visor labels gone; B's visor is down).
+  - aux vb0de17d81e and caught v788ac77649: first stills rejected (aux looked staged/stock; caught had a fake camera
+    UI + black bars), prompts rewritten; the regeneration hit fal "Exhausted balance" (old stills kept as *_v1).
+- STOPPED on fal "Exhausted balance" (2026-12-12). Ledger $14.11 of $35. No video calls made in this batch.
+
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers
   a long segment; splitting moments into appearances would make it cheaper.

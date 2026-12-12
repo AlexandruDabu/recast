@@ -262,8 +262,9 @@ def _nb_edit(image: Path, refs: list[Path], prompt: str) -> bytes:
 
 def packshot(project_dir: Path, desc: str, allow_fal: bool, log, spend: list | None = None) -> Path | None:
     """Studio packshot of the new product from its description (nano-banana-pro text-to-image, cached)."""
-    prompt = ("Studio product packshot on a plain light grey background, front view, upright, the whole product "
-              f"visible, sharp correctly spelled print, photorealistic: {desc}")
+    prompt = ("Studio product packshot on a plain light grey background: ONE single product, front view only (no "
+              "back view, no second item), upright, the whole product visible, sharp correctly spelled print, "
+              f"photorealistic. Product: {desc}")
     out = Path(project_dir) / "engine_cache" / "aivideo" / f"packshot_{_sha_bytes(prompt)}.png"
     if out.exists():
         log(f"ai-video: product packshot (cached) for '{desc[:60]}'")
