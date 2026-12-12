@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
 import { Frame, SectionLabel } from "@/components/hack/frame";
 import { pollJob, type Job } from "@/lib/api";
-import { createApi, FORMATS, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
+import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
 import { cn } from "@/lib/utils";
 
 export function CreateView() {
@@ -173,7 +173,7 @@ function AddSong({ onDone }: { onDone: (s: Song) => void }) {
 function SongPanel({ id }: { id: string }) {
   const [song, setSong] = useState<Song | null>(null);
   const [job, setJob] = useState<Job | null>(null);
-  const [formats, setFormats] = useState<Format[]>(["skit", "chaos-hook", "caught-dancing", "reaction"]);
+  const [formats, setFormats] = useState<Format[]>(["cut-drop", "moment", "talk-drop", "reveal"]);
   const [thinking, setThinking] = useState(false);
   const [running, setRunning] = useState<Record<string, Job>>({});
   const audio = useRef<HTMLAudioElement>(null);
@@ -242,6 +242,14 @@ function SongPanel({ id }: { id: string }) {
 
   const renders = song.renders ?? [];
   const byConcept = (cid: string) => renders.filter((r) => r.conceptId === cid);
+  // finished videos first (newest first), rejected v1 formats hidden
+  const lastDone = (cid: string) =>
+    byConcept(cid)
+      .filter((r) => r.status === "done" && r.video)
+      .reduce((t, r) => ((r.createdAt ?? "") > t ? (r.createdAt ?? "") : t), "");
+  const shown = (song.concepts ?? [])
+    .filter((c) => !isLegacy(c.format))
+    .sort((a, b) => lastDone(b.id).localeCompare(lastDone(a.id)));
 
   return (
     <div className="space-y-5">
@@ -337,9 +345,9 @@ function SongPanel({ id }: { id: string }) {
         </Frame>
       )}
 
-      {song.concepts && song.concepts.length > 0 && (
+      {shown.length > 0 && (
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {song.concepts.map((c) => (
+          {shown.map((c) => (
             <ConceptCard key={c.id} c={c} renders={byConcept(c.id)} job={running[c.id]} onRender={() => render(c)} />
           ))}
         </div>
