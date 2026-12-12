@@ -38,8 +38,11 @@ class ApifyUnavailable(RuntimeError):
     pass
 
 
+LIMIT_HIT: str | None = None  # set when Apify refuses runs (monthly usage limit); per worker process = per search
+
+
 def enabled() -> bool:
-    return bool(C.apify_token())
+    return bool(C.apify_token()) and not LIMIT_HIT
 
 
 def run(actor: str, run_input: dict, max_items: int = 200, memory: int = 1024, timeout_s: int = 180,
@@ -49,9 +52,19 @@ def run(actor: str, run_input: dict, max_items: int = 200, memory: int = 1024, t
         raise ApifyUnavailable("APIFY_TOKEN not set")
     from apify_client import ApifyClient
     client = ApifyClient(token)
-    r = client.actor(actor).call(run_input=run_input, max_items=max_items, memory_mbytes=memory,
-                                 run_timeout=timedelta(seconds=timeout_s), max_total_charge_usd=Decimal(str(max_usd)),
-                                 wait_for_resources=timedelta(seconds=150), logger=None)  # waits for a free run slot
+    global LIMIT_HIT
+    if LIMIT_HIT:
+        raise ApifyUnavailable(LIMIT_HIT)
+    try:
+        r = client.actor(actor).call(run_input=run_input, max_items=max_items, memory_mbytes=memory,
+                                     run_timeout=timedelta(seconds=timeout_s), max_total_charge_usd=Decimal(str(max_usd)),
+                                     wait_for_resources=timedelta(seconds=150), logger=None)  # waits for a free run slot
+    except Exception as e:  # noqa: BLE001
+        msg = str(e).lower()
+        if "usage hard limit" in msg or "monthly usage" in msg or "not enough credit" in msg or "insufficient" in msg:
+            LIMIT_HIT = "Apify monthly usage limit reached"
+            raise ApifyUnavailable(LIMIT_HIT) from e
+        raise
     if r is None:
         raise RuntimeError(f"{actor}: run did not start")
     ds = getattr(r, "default_dataset_id", None) or r.model_dump(by_alias=True).get("defaultDatasetId")

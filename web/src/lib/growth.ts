@@ -208,6 +208,8 @@ export type DiscoverQuery = {
   creatorBrief?: string;
   /** quick style tags from the chips (also folded into the brief by the backend) */
   creatorStyles?: string[];
+  /** re-rank the accounts of an earlier search with this brief (no new scraping) */
+  reuseFrom?: string;
   audience: string;
   ageRange?: [number, number];
   country: string;
@@ -249,6 +251,8 @@ export type CreatorHit = {
   fit: number;
   /** 0–100: how well their content style matches the creator brief */
   styleFit?: number | null;
+  productFit?: number | null;
+  fitParts?: { style: number; product: number; promoBonus: number } | null;
   /** recent posts that look like paid promos (#ad, #publicitate, paid-partnership, tagged brands) */
   promoPosts?: number | null;
   pastBrands?: string[];
@@ -271,6 +275,8 @@ export type DiscoverResult = {
   funnel: { searched: number; candidates: number; enriched: number; matched: number };
   creators: CreatorHit[];
   rejected: { handle: string; platform: Platform; reason: string }[];
+  warnings?: string[];
+  reusedFrom?: string | null;
 };
 
 export const CREATOR_STYLES = [
@@ -286,7 +292,8 @@ export const CREATOR_STYLES = [
   "faith-based",
 ] as const;
 
-export type DiscoverPreset = { key: string; kind: string; label: string; query: DiscoverQuery };
+/** cachedId: a finished search for this brief, opened instantly when the sample is clicked */
+export type DiscoverPreset = { key: string; kind: string; label: string; cachedId?: string; query: DiscoverQuery };
 
 const base: Omit<DiscoverQuery, "product" | "audience"> = {
   country: "RO",
@@ -306,6 +313,7 @@ export const DISCOVER_PRESETS: DiscoverPreset[] = [
     key: "aurum",
     kind: "food",
     label: "AURUM desserts",
+    cachedId: "d9e995d6e60",
     query: {
       ...base,
       product: "AURUM: premium dessert brand launching in Romania. Desserts for sharing: mousse, panna cotta, macarons, cheesecake. Goal: awareness and first purchase in supermarkets.",
@@ -320,6 +328,7 @@ export const DISCOVER_PRESETS: DiscoverPreset[] = [
     key: "biblechat",
     kind: "mobile app",
     label: "BibleChat",
+    cachedId: "d14f97db329",
     query: {
       ...base,
       product: "BibleChat: AI Bible study app for iOS and Android. Ask questions about scripture, get daily verses, devotionals and guided prayer. Freemium with a subscription. Goal: app installs.",
@@ -353,6 +362,7 @@ export const DISCOVER_PRESETS: DiscoverPreset[] = [
     key: "moneta",
     kind: "fintech app",
     label: "Moneta budgeting",
+    cachedId: "d75c890cac0",
     query: {
       ...base,
       product: "Moneta: budgeting app that splits your salary into spending pots and roasts you when you overspend. Free, made in Romania. Launch campaign, goal: installs.",

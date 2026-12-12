@@ -91,6 +91,8 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
   selly-outro "make it AURUM instead of Lidl, keep Beach Please" → r530d356e19 (desk set + logos static swap, thank-you
   line voice + lip sync, fit x0.95) in 10.5 min; selly-intro desk-set only → r1592e14943 (static) in 6.7 min.
   `GET /renders` is oldest first (the web takes `.at(-1)` as latest).
+- Final selly-outro render with the round-3 voice + engine splice fix: r9b6e0bc075 (v3, 3 min, lip sync from the
+  engine cache; bit-identical to v2 rc09c323bb4).
 - Line fit tested: intro 1.8 s thank-you x1.26 → one rewrite → x1.01 (7 s); outro Untold CTA fits at x0.97 with no rewrite.
 
 ## Open

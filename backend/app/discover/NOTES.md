@@ -47,6 +47,29 @@ curl -X POST localhost:8000/api/discover -H 'Content-Type: application/json' -d 
 - The DiscoverResult JSON is rewritten after every change, so `GET /api/discover/{id}` shows creators while the
   job runs.
 
+## Round 2: creator brief (WHAT is sold vs WHO we want)
+- Query: `creatorBrief` (free text) + `creatorStyles` (UI tags). Both are optional.
+- **Plan**: about 2/3 of the TikTok phrases and hashtags and the IG hashtags come from the brief and styles (comedy →
+  "stand up romania", #comedie, #standupromania), about 1/3 from the product niche. Local hashtags are preferred
+  over global ones. Things the brief says to avoid ("no finance gurus") become exclude keywords.
+- **Score**: Opus returns `styleFit` (content style vs brief, judged from captions, post list, bio, thumbnails) and
+  `productFit` (niche, audience, brand safety). Code combines them:
+  `fit = 0.55·styleFit + 0.45·productFit` (with a brief; without one `0.25·style + 0.75·product`), plus a promo
+  bonus. The first reason must cite style evidence with a count from the listed posts ("4 of last 12 posts are
+  sketches").
+- **Paid-promo experience**: `promoPosts` = recent posts with evidence: TikTok `isAd`/`isSponsored`, IG
+  `paidPartnership`, or caption wording (#ad #sponsored #publicitate #reclama #partener #colab #gifted #pr, "în
+  colaborare cu", "partener oficial", "sponsored by", promo codes like "cod PINK5" / "use code SARAH10").
+  "partenerul meu" (my partner) does not count. `pastBrands` = brands Claude saw promoted, kept only if the name
+  appears in the text; otherwise the @mentions inside promo posts. `pastSponsors` (contract) holds the same list.
+- Promo is **required** when the style tag "already does paid promos" is set, or the brief asks for it ("paid
+  collabs", "promoted an app", "discount-code promos", "doing an ad"). Then: +8 for 2 or more promo posts, +4 for
+  1, -12 for none in the last 6–12 posts. If only `sponsorFriendly` is set: +3 when there is any promo post.
+- New CreatorHit fields: `styleFit`, `promoPosts`, `pastBrands`, plus extras `productFit` and
+  `fitParts{style, product, promoBonus}`.
+- US/en path: TikTok search uses `proxyCountryCode` = query.country (US) and English phrases/hashtags; Instagram
+  uses English hashtags (global by nature, so audience country is the AI's estimate).
+
 ## Data honesty
 - Every number comes from the platform. TikTok followers come from Apify `authorMeta.fans`, which TikTok rounds
   to 3 significant figures (262.9K vs 262,877 live). TikTok post stats from yt-dlp are also rounded the way
@@ -76,12 +99,27 @@ CreatorHit: `engagementBasis, formats, bio, sponsorEvidence[{title,url,snippet}]
 | Instagram | Apify hashtag posts | Apify profile scraper | works; views hidden by IG |
 | YouTube | yt-dlp `ytsearch` (`lang=` original titles) | channel tab (subs) + RSS (exact views/likes/dates) + yt-dlp per video for comments | works; dropped from the demo by the user. `YOUTUBE_API_KEY` adds country, exact comments and region search (code path untested, no key) |
 
-## Demo cache
-- **`d3235d8fee2`**: AURUM demo query, platforms tiktok + instagram (final run). Earlier runs: `daec37c7302`
-  (same query), `dd611747009` (first run; TikTok failed on Apify's $0.50 minimum run budget, kept for history).
-- Spot-check (live, Dec 12): TikTok @dan_has_the_munchies followers 262.9K stored vs 262,877 live; @retetele.mariei
-  547.4K vs 547,394; @ancapop_ 259.9K vs 259,921; per-post views/likes match within minutes of growth.
-  Instagram could not be cross-checked from here (logged-out pages hide counts). Check 1–2 by eye in a browser.
+## Demo cache (UI presets, web/src/lib/growth.ts DISCOVER_PRESETS)
+| preset | id (final) | how | funnel searched→cand→enriched→matched | shown |
+|---|---|---|---|---|
+| AURUM desserts (RO) | **d9e995d6e60** | re-score of Apify search d3235d8fee2 | 205→60→60→34 | 20 |
+| BibleChat (US/en) | **d14f97db329** | re-score of Apify search d9a2aa53c2f | 205→46→46→36 | 20 |
+| Moneta comedy (RO) | **d75c890cac0** | re-score of Apify search da5af419583 (IG batches hit the Apify limit) | 190→45→45→27 | 7 |
+| Hygge & Co. blankets (RO) | d91244da9f8 | Apify limit → web-search fallback | 50→2→2→2 | 2 (re-run once Apify is back) |
+| Pulse protein (RO) | db8797aed3e | Apify limit → web-search fallback | 50→18→18→18 | 18 (mostly unverified IG; re-run) |
+Older: d3235d8fee2 / daec37c7302 (AURUM round 1), dd611747009 (first run).
+Spot-check (live, Dec 12): TikTok @dan_has_the_munchies followers 262.9K stored vs 262,877 live; @retetele.mariei
+547.4K vs 547,394; @ancapop_ 259.9K vs 259,921; per-post views/likes match within minutes of growth.
+Instagram could not be cross-checked from here (logged-out pages hide counts). Check 1–2 by eye in a browser.
+
+## Apify limit / fallback / reuse
+- **The Apify account hit its monthly usage hard limit** after ~6 searches (Dec 12). Raise it in Apify Console →
+  Billing → Limits (or use another token), then re-run Blankets and Pulse.
+- When Apify refuses runs (`apify.LIMIT_HIT`), the search continues: Claude web search finds handles, TikTok
+  metrics come from the public page + yt-dlp, Instagram hits are unverified. Result gets
+  `warnings: ["Apify monthly usage limit reached: ..."]` and `sources` says so.
+- `reuseFrom: <discoverId>` in the query re-scores that search's accounts from the 24h cache (real platform data,
+  no scraping, ~45 s, ~$0.35 Claude). Useful for "same pool, different brief" in the UI.
 
 ## Timing / cost (demo query)
 Cold cache: first creators at 78 s, done in 144 s. With the 24 h cache warm: first at 29 s, done in 112 s.

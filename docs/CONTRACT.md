@@ -267,3 +267,79 @@ Disk: `projects/_discover/<id>.json` (+ cache of channel/profile metrics in `pro
 - `creatorBrief?: string`: free text describing the creators wanted (content style, tone, formats, paid-promo experience, what to avoid).
 - `creatorStyles?: string[]`: quick tags from the UI: "UGC-style", "already does paid promos", "funny / sketches", "stand-up comedians", "talking head", "reviews & taste tests", "tutorials / how-to", "aesthetic / ASMR", "family-friendly", "faith-based".
 The backend uses them to plan searches (hashtags and phrases for the style) and to score style fit. `CreatorHit.reasons` should cite the style match. Paid-promo experience comes from evidence: #ad, #sponsored, "colaborare", "publicitate", "partener", tagged brands.
+
+## 7. Negotiator campaigns (backend `backend/app/growth/`, extends §5 deals)
+
+A **campaign** spends one influencer budget across N creators as efficiently as possible. Every deal belongs to a campaign.
+Settings can change at any time; open deals pick up the new limits on their next turn.
+
+```ts
+type CampaignApproach =
+  | "discovery"   // 1st message: product + why them, NO price. Ask for audience data (age, gender, countries/cities, avg views).
+                  // When data arrives, the AI values the creator and makes a personalised offer inside the campaign range.
+  | "direct";     // 1st message already carries fee + deliverables. No demographics request.
+
+type Campaign = {
+  id: string; name: string; brand: string;
+  product: string;                 // what it is / does (pitch material)
+  audience: string;                // who we want to reach (used to judge demographics)
+  approach: CampaignApproach;
+  currency: "EUR" | "USD" | "RON";
+  budget: number;                  // total influencer budget, e.g. 10000
+  creatorsTarget: number;          // how many creators
+  videosPerCreator: number;
+  feeRange: [number, number];      // per-creator fee floor/ceiling for ALL creators (whole package)
+  usage: string;                   // rights, e.g. "organic + 30 days paid usage"
+  maxRoyaltyPct?: number;          // 0 = flat fees only
+  allowRecast?: boolean;           // ask for Recast reuse rights
+  senderName: string;              // the partnerships lead signing the emails, e.g. "Ana"
+  language?: string;               // default: the creator's language
+  status: "draft" | "running" | "paused" | "done";
+  createdAt: string; updatedAt: string;
+  dealIds: string[];
+  spend: { agreed: number; inNegotiation: number; remaining: number; agreedCreators: number; agreedVideos: number;
+           costPerVideo: number | null; projectedViews: number | null; cpm: number | null };
+  log: { at: string; change: string }[];   // settings changes ("budget 10000 → 12000")
+};
+
+// Deal additions (on top of §5 Deal)
+type DealStage = "outreach" | "awaiting_data" | "valuing" | "offer" | "negotiating" | "agreed" | "declined" | "stalled";
+type Demographics = {
+  source: "creator" | "estimate";          // creator = pasted from their insights; estimate = AI guess from public data
+  ageRanges?: { range: string; pct: number }[];      // e.g. {range:"18-24", pct:41}
+  gender?: { female: number; male: number; other?: number };
+  topCountries?: { code: string; pct: number }[];
+  topCities?: { name: string; pct: number }[];
+  avgViews?: number | null; avgReach?: number | null;
+  notes?: string;
+};
+type Valuation = {                          // the AI's internal price decision (never shown to the creator)
+  audienceMatch: number;                  // 0-100 vs campaign.audience
+  expectedViews: number | null;           // per video, after audience match
+  fairFee: number;                        // what the package is worth to us
+  openingOffer: number;                   // first number we put on the table
+  walkAway: number;                       // our hard ceiling for THIS creator (≤ campaign feeRange[1], ≤ budget room)
+  rationale: string[];                    // short bullets, shown to the brand user
+};
+type InternalNote = { at: string; kind: "valuation" | "approval" | "budget" | "strategy"; text: string };
+  // the "behind the scenes" log, shown ONLY to the brand user, e.g.
+  // "Asked for +€300 headroom for @x (audience 78% RO women 18-34) → approved up to €2,850"
+Deal += { campaignId?: string; stage: DealStage; demographics?: Demographics | null; valuation?: Valuation | null;
+          internal: InternalNote[]; videos?: number };
+```
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/campaigns` | Campaign fields (no id/spend/log) | `Campaign` |
+| GET | `/api/campaigns` · `/api/campaigns/{id}` | | `Campaign[]` · `{campaign: Campaign, deals: Deal[]}` |
+| PATCH | `/api/campaigns/{id}` | any settings subset | `Campaign` (log entry added; open deals re-capped) |
+| POST | `/api/campaigns/{id}/deals` | `{creator, handle?, platform?, discoverId?, scanId?, followers?, avgViews?, note?}` | `Deal` with the first outreach per approach |
+| POST | `/api/deals/{id}/demographics` | `Demographics` (pasted by the user from the creator's reply/screenshot) | `Deal` with valuation + personalised offer message |
+| POST | `/api/deals/{id}/reply` · `/simulate` | as §5 | `Deal` (simulate in discovery mode makes the creator share realistic demographics) |
+
+Disk: `projects/_campaigns/<id>.json`; deals stay in `projects/_deals/`.
+
+**Voice rules for every outgoing message**: written by a human partnerships lead (campaign.senderName), short, warm, specific to
+the creator's content, in the creator's language. Price moves are framed as internal check-ins ("I went back to the team…",
+"I pushed for a bit more room on this one and got…", "honestly that's the ceiling on our side for this round") and never
+name a CMO, a manager title, an AI or a budget formula. No corporate filler, no "I hope this email finds you well".

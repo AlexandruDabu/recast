@@ -8,6 +8,8 @@ Platform = Literal["youtube", "tiktok", "instagram"]
 
 class DiscoverQuery(BaseModel):
     product: str = Field(min_length=2, max_length=2000)
+    creatorBrief: str = Field(default="", max_length=3000)   # WHO we want: style, tone, formats, promo experience
+    creatorStyles: list[str] = Field(default_factory=list)   # UI tags: "funny / sketches", "UGC-style", ...
     audience: str = ""
     ageRange: list[int] | None = None
     country: str = "RO"
@@ -23,6 +25,7 @@ class DiscoverQuery(BaseModel):
     seeds: list[str] = Field(default_factory=list)
     sponsorFriendly: bool = False
     limit: int = 20
+    reuseFrom: str | None = None  # re-score the accounts an earlier search fetched (24h cache) instead of searching
 
     @field_validator("followers", "avgViews", "avgLikes")
     @classmethod
@@ -66,10 +69,11 @@ class SearchPlan(BaseModel):
 
 class Judgement(BaseModel):
     id: str
-    fit: int = Field(description="0-100 fit for this brief")
+    productFit: int = Field(description="0-100: product/niche relevance + audience match + brand safety for the PRODUCT")
+    styleFit: int = Field(description="0-100: how well the creator's content style matches the CREATOR BRIEF and styles")
     why: str = Field(description="one line, max ~18 words")
-    reasons: list[str] = Field(description="2-4 short evidence-based reasons")
-    risks: list[str] = Field(description="0-3 risks: brand safety, excluded topics, competitor sponsors, audience mismatch")
+    reasons: list[str] = Field(description="2-4 short reasons; the FIRST cites style evidence with counts from the shown posts")
+    risks: list[str] = Field(description="0-3 risks: brand safety, excluded topics, competitor sponsors, audience or style mismatch")
     tags: list[str] = Field(description="3-6 short content/tone tags")
     audienceEst: str = Field(description="ESTIMATED audience from the content, e.g. 'RO, 18-30, mixed gender (est.)'")
     language: str = Field(description="ISO-639-1 code of the content language, '' if unclear")

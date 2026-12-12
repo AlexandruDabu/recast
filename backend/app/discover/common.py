@@ -250,10 +250,18 @@ def detect_lang(texts: list[str]) -> tuple[str | None, float]:
 
 
 SPONSOR_PATTERNS = [
-    r"#ad\b", r"#reclam[aă]", r"#sponsor", r"#partner", r"#colab", r"\bsponsoriza", r"\bsponsored\b",
-    r"[îi]n colaborare cu", r"[îi]n parteneriat cu", r"\bparteneriat\b", r"\bpromo\b", r"\bpaid partnership\b",
-    r"\bcod(?:ul)?\s*(?:de reducere|promo(?:țional)?)?\s*[:\-]?\s*(?-i:[A-Z][A-Z0-9]{2,}\b)", r"\bcode\s*[:\-]?\s*(?-i:[A-Z][A-Z0-9]{2,}\b)",
-    r"\bdiscount code\b", r"\bcod(?:ul)? de reducere\b", r"\bmul[țt]umim\b[^.\n]{0,40}\bsus[țt]in", r"\bsponsor(?:ul)?\b",
+    # disclosure tags (RO + EN)
+    r"#ad\b", r"#ads\b", r"#adv\b", r"#advertising\b", r"#sponsored\b", r"#sponsor\w*", r"#publicitate\b",
+    r"#reclam[aă]\b", r"#paidpartnership\b", r"#partner(?:ship)?\b", r"#parten\w*", r"#colab\w*", r"#collab\w*",
+    r"#gifted\b", r"#pr\b", r"#ambassador\b",
+    # phrases
+    r"\bsponsoriza\w*", r"\bsponsored by\b", r"\bpaid partnership\b", r"\bpublicitate\b",
+    r"[îi]n colaborare cu\b", r"\bcolaborare (?:pl[aă]tit[aă]|cu)\b", r"[îi]n parteneriat cu\b",
+    r"\bpartener(?:ul)? oficial\b", r"\bin partnership with\b", r"\bthanks to @\w", r"\bmul[țt]umim\b[^.\n]{0,40}\bsus[țt]in",
+    # promo codes / affiliate
+    r"\bcod(?:ul)?\s*(?:de reducere|promo(?:[țt]ional)?)?\s*[:\-]?\s*(?-i:[A-Z][A-Z0-9]{2,}\b)",
+    r"\b(?:use )?(?:my )?code\s*[:\-]?\s*(?-i:[A-Z][A-Z0-9]{2,}\b)", r"\bdiscount code\b", r"\bcod(?:ul)? de reducere\b",
+    r"\baffiliate link\b", r"\blink afiliat\b",
 ]
 _SPONSOR_RE = re.compile("|".join(SPONSOR_PATTERNS), re.I)
 
@@ -267,6 +275,10 @@ def sponsor_signals(text: str) -> list[str]:
         if len(out) >= 3:
             break
     return out
+
+
+def mentions(text: str) -> list[str]:
+    return re.findall(r"(?<![\w.])@([A-Za-z0-9_][A-Za-z0-9_.]{1,29})", text or "")
 
 
 def keyword_hits(text: str, words: list[str]) -> list[str]:

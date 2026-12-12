@@ -4,6 +4,7 @@ Stages overlap so creators stream in: every account is filtered the moment its m
 are queued and ranked by Opus in batches of 8 while enrichment continues, and the DiscoverResult JSON on disk
 (projects/_discover/<id>.json) is rewritten after every change. Every follower/view/like number comes from the
 platform (yt-dlp, YouTube RSS, TikTok page, Apify, YouTube Data API); Claude only plans searches and judges fit."""
+import re
 import threading
 import time
 import traceback
@@ -57,7 +58,7 @@ class Run:
             self.res["ranked"] = len(ranked)
             self.res["cost"] = {"usd": round(self.usd, 3)}
             self.res["elapsed"] = round(time.time() - self.t0, 1)
-            storage.write_json(result_path(self.did), self.res)
+            storage.write_json(result_path(self.did), {k: v for k, v in self.res.items() if not k.startswith("_")})
 
     def log(self, line: str, stage: str | None = None, frac: float | None = None):
         self.job.progress(frac, stage, f"[{time.time() - self.t0:.0f}s] {line}")
@@ -142,7 +143,11 @@ class Run:
             if not j:
                 self.reject(a["handle"], a["platform"], "matched filters, but AI ranking skipped it")
                 continue
-            hit = build_hit(a, j)
+            hit = build_hit(a, j, self.q)
+            langs = self.q.get("languages") or []
+            if langs and hit.get("language") and hit["language"] not in langs and a.get("verified"):
+                self.reject(a["handle"], a["platform"], f"content language '{hit['language']}' (wanted {', '.join(langs)})")
+                continue
             if hit["fit"] < MIN_FIT:
                 self.reject(a["handle"], a["platform"], f"AI fit {hit['fit']}/100: {hit['why']}")
                 continue
@@ -225,17 +230,21 @@ def _run(R: Run):
     R.log(f"plan: {len(sq)} searches; niche: {', '.join(plan.niche[:6])}", None, 0.08)
 
     # ---------------- search → enrich → filter → rank (all streaming, platforms in parallel) ----------------
-    R.log("searching " + ", ".join(plats), "search", 0.1)
-    flows = []
-    if apify.enabled() and "tiktok" in plats:
+    if q.get("reuseFrom"):
+        reuse_flow(R, q["reuseFrom"])
+        flows = []
+    else:
+        R.log("searching " + ", ".join(plats), "search", 0.1)
+        flows = []
+    if apify.enabled() and "tiktok" in plats and not q.get("reuseFrom"):
         flows.append(("TikTok", tiktok_flow))
-    if apify.enabled() and "instagram" in plats:
+    if apify.enabled() and "instagram" in plats and not q.get("reuseFrom"):
         flows.append(("Instagram", instagram_flow))
-    if any(p in plats for p in ("tiktok", "instagram")):
+    if any(p in plats for p in ("tiktok", "instagram")) and not q.get("reuseFrom"):
         flows.append(("seed", seed_flow))
     side = ThreadPoolExecutor(max(1, len(flows)), thread_name_prefix="flow")
     flow_futs = {side.submit(fn, R): name for name, fn in flows}
-    if "youtube" in plats:
+    if "youtube" in plats and not q.get("reuseFrom"):
         youtube_flow(R)
     for f in as_completed(flow_futs):
         try:
@@ -244,7 +253,18 @@ def _run(R: Run):
             traceback.print_exc()
             R.log(f"{flow_futs[f]} search failed: {type(e).__name__}: {str(e)[:150]}")
     side.shutdown(wait=False)
-    if "youtube" in plats:
+    if apify.LIMIT_HIT and any(p in plats for p in ("tiktok", "instagram")):
+        R.log(f"{apify.LIMIT_HIT}: falling back to web search + TikTok page/yt-dlp", "search")
+        with R.lock:
+            R.res.setdefault("warnings", []).append(
+                f"{apify.LIMIT_HIT}: TikTok creators found via web search (real metrics from TikTok), "
+                "Instagram creators unverified (no metrics) until the Apify limit is raised")
+            for p in ("tiktok", "instagram"):
+                if p in R.res.get("sources", {}):
+                    R.res["sources"][p] = ("Claude web search + TikTok page/yt-dlp (real metrics)" if p == "tiktok"
+                                           else "Claude web search only (unverified, no metrics)") + " · Apify limit reached"
+        web_flow(R)
+    if "youtube" in plats and not q.get("reuseFrom"):
         links = cross_links(R)
         if links:
             enrich_handles(R, links, verified_only=True)
@@ -278,28 +298,35 @@ def _run(R: Run):
 
 # ---------------- plan ----------------
 
-PLAN_SYSTEM = """You plan a creator-discovery search for a brand. Output searches that surface REAL creators
-whose content fits the brief, in the target language(s) and country. Discovery is content-first: we search
-videos/posts and group them by author, so write what creators of that country put in captions and titles.
-- youtube: 10-14 queries the way creators in that language title videos (e.g. Romanian food: "recenzie dulciuri",
-  "gustam deserturi", "testez prajituri", "vlog mancare"); niche + adjacent niches the audience also watches; 1-2
-  without diacritics (many creators skip them).
-- tiktokQueries: 3 video-search phrases in the target language (2-4 words, e.g. "gustăm dulciuri", "rețete desert").
-- tiktokHashtags / instagramHashtags: hashtags (no #) used mostly by creators of THAT country, in its language, so
-  results stay local (e.g. RO: "deserturi", "retetedulci", "dulciuri", "mancareromaneasca", "foodromania"). Avoid
-  global English tags (#dessert, #food, #fyp) that return creators from everywhere.
-- niche: keywords that signal relevant content (target language + English).
-- excludeKeywords: unambiguous words and brand names that signal the excluded topics in this market (e.g. gambling in
-  RO: pariuri, casino, pacanele, Superbet, Betano; alcohol: alcool, bere, vodka, Ursus). Never include words with
-  other common meanings (Romanian "vin" also means "I come").
+PLAN_SYSTEM = """You plan a creator-discovery search for a brand. Two inputs matter: WHAT is sold (product) and
+WHO the brand wants (creator brief + style tags). Discovery is content-first: we search videos/posts and group them
+by author, so write what THOSE creators put in their captions and titles, in the target language and country.
+Weight: about 2/3 of the searches come from the creator brief and styles (e.g. a comedy brief → stand-up, sketch,
+skit, relatable-humour phrases and hashtags), about 1/3 from the product niche (where creators of that style would
+plausibly talk about the product). If there is no creator brief, use the product niche and the audience.
+- tiktokQueries: 3 video-search phrases (2-4 words) in the target language, as creators of that style caption videos.
+- tiktokHashtags: 3 hashtags (no #) used mostly by creators of THAT country/language and style, so results stay local
+  (RO comedy: "comedie", "standupromania", "umor"; RO food: "deserturi", "retetedulci"; US faith: "christiantiktok",
+  "biblestudy", "devotional"). Avoid global generic tags (#fyp, #viral, #food, #funny) that return the whole world.
+- instagramHashtags: 4-6 hashtags (no #), same rules (Instagram hashtags are matched exactly; prefer real, popular
+  local tags over invented compounds).
+- youtube: 10-14 queries the way creators of that style and language title videos; 1-2 without diacritics.
+- niche: keywords that signal relevant content for the product AND the wanted style (target language + English).
+- excludeKeywords: unambiguous words and brand names that signal the excluded topics in this market (gambling in RO:
+  pariuri, casino, pacanele, Superbet, Betano; alcohol: alcool, bere, vodka; crypto: crypto, bitcoin, binance;
+  politics: election names, party names). Never include words with other common meanings (Romanian "vin" = "I come").
+  Also add terms for what the creator brief says to avoid (e.g. "no finance gurus" → "investitii", "trading").
 - competitors: competitor brands in this category and market.
-- knownCreators: well-known creators of this country and niche on the requested platforms whose EXACT handle you are
-  confident about (they are verified against the platform; wrong handles are discarded). [] if unsure.
-If seed creators are given, add searches that would surface lookalike creators (same themes and formats)."""
+- knownCreators: well-known creators of this country, style and niche on the requested platforms whose EXACT handle
+  you are confident about (each is verified against the platform; wrong handles are discarded). [] if unsure.
+Never invent numbers. If seed creators are given, add searches that surface lookalikes (same themes and formats)."""
 
 
 def make_plan(q: dict, seeds: list[dict]) -> tuple[SearchPlan, dict]:
-    lines = [f"Product / brief: {q['product']}", f"Audience: {q.get('audience') or '-'}"]
+    lines = [f"Product (what is sold): {q['product']}",
+             f"Creator brief (who we want): {q.get('creatorBrief') or '-'}",
+             f"Creator styles: {', '.join(q.get('creatorStyles') or []) or '-'}",
+             f"Audience: {q.get('audience') or '-'}"]
     if q.get("ageRange"):
         lines.append(f"Age range: {q['ageRange'][0]}-{q['ageRange'][1]}")
     lines += [f"Country: {q.get('country')}", f"Languages: {', '.join(q.get('languages') or [])}",
@@ -446,6 +473,32 @@ def _prefilter(R: Run, platform: str, handle: str, reason: str | None) -> bool:
     return True
 
 
+def reuse_flow(R: Run, old_id: str):
+    """Re-score the accounts an earlier search already fetched (real platform data from the 24h cache) against
+    this query's brief and filters, without new scraping. Accounts whose cache expired are skipped."""
+    old = storage.read_json(result_path(old_id))
+    if not old:
+        raise RuntimeError(f"reuseFrom: discover result '{old_id}' not found")
+    seen, accs = set(), []
+    for h in (old.get("creators") or []) + (old.get("rejected") or []):
+        plat, handle = h.get("platform"), (h.get("handle") or "").lstrip("@").lower()
+        if plat not in R.q["platforms"] or (plat, handle) in seen:
+            continue
+        seen.add((plat, handle))
+        acc = C.cache_get({"tiktok": "tt_", "instagram": "ig_"}.get(plat, "x_") + handle)
+        if acc and not acc.get("_missing"):
+            accs.append(acc)
+    with R.lock:
+        R.res["reusedFrom"] = old_id
+        R.res["funnel"]["searched"] = old.get("funnel", {}).get("searched", 0)
+    R.funnel(candidates=len(accs))
+    R.log(f"re-scoring {len(accs)} accounts fetched by search {old_id} (platform data < 24h old, no new scraping)",
+          "enrich", 0.2)
+    for a in accs:
+        a["_via"] = a.get("_via") or [f"earlier search {old_id}"]
+        R.consider(a)
+
+
 def tiktok_flow(R: Run):
     """Apify video search + hashtag feeds (proxy in the target country) → authors → prefilter on real author data
     (followers, seller accounts, video language) → latest posts via yt-dlp (free) → filter/rank stream."""
@@ -567,26 +620,40 @@ def _instagram_enrich(R: Run, items: list[tuple[str, list[str]]], unverified_ok:
 def seed_flow(R: Run):
     """Extra candidates: with Apify, creators the planner (Claude) named, kept ONLY if the platform returns the
     profile; without Apify, handles found by Claude web search (literally present in the search results)."""
-    q, plan, plats = R.q, R.plan, R.q["platforms"]
+    plan, plats = R.plan, R.q["platforms"]
     if apify.enabled():
         items = [{"platform": k.platform, "handle": k.handle.strip().lstrip("@"), "name": k.handle,
                   "via": "AI suggestion, verified on the platform"} for k in plan.knownCreators
                  if k.platform in plats and k.platform in ("tiktok", "instagram")]
-        verified_only = True
         if items:
             R.log(f"checking {len(items)} AI-suggested creators against the platforms")
+        enrich_handles(R, items, verified_only=True)
     else:
-        R.log("APIFY_TOKEN not set: finding TikTok/Instagram creators with Claude web search", "search")
-        hits, used, usage = websearch.find_handles(
-            q, {"tiktok": plan.tiktokQueries + plan.tiktokHashtags, "instagram": plan.instagramHashtags}, plats,
-            want=25, log=R.log)
-        R.charge(usage, C.MODEL_WEB, searches=used)
-        R.funnel(searched=used * 10)
-        R.log(f"web search: {used} searches → {len(hits)} handles seen in results")
-        items = [{"platform": h["platform"], "handle": h["handle"], "name": h["name"],
-                  "via": f"web: {h.get('sourceUrl') or 'search result'}"} for h in hits]
-        verified_only = False
-    enrich_handles(R, items, verified_only)
+        web_flow(R)
+
+
+def web_flow(R: Run):
+    """No Apify (no token or monthly limit reached): Claude web search finds handles, TikTok ones get real metrics
+    from the public page + yt-dlp, Instagram ones stay unverified (no numbers)."""
+    with R.lock:
+        if R.res.get("_webDone"):
+            return
+        R.res["_webDone"] = True
+    q, plan, plats = R.q, R.plan, R.q["platforms"]
+    R.log("finding TikTok/Instagram creators with Claude web search (no Apify)", "search")
+    hits, used, usage = websearch.find_handles(
+        q, {"tiktok": plan.tiktokQueries + plan.tiktokHashtags, "instagram": plan.instagramHashtags}, plats,
+        want=25, log=R.log)
+    R.charge(usage, C.MODEL_WEB, searches=used)
+    R.funnel(searched=used * 10)
+    R.log(f"web search: {used} searches → {len(hits)} handles seen in results")
+    items = [{"platform": h["platform"], "handle": h["handle"], "name": h["name"],
+              "via": f"web: {h.get('sourceUrl') or 'search result'}"} for h in hits]
+    known = [{"platform": k.platform, "handle": k.handle.strip().lstrip("@"), "name": k.handle,
+              "via": "AI suggestion, verified on the platform"} for k in plan.knownCreators if k.platform == "tiktok"
+             and "tiktok" in plats]
+    enrich_handles(R, items, verified_only=False)
+    enrich_handles(R, known, verified_only=True)
 
 
 def enrich_handles(R: Run, items: list[dict], verified_only: bool):
@@ -735,32 +802,55 @@ def check(a: dict, q: dict, plan: SearchPlan | None) -> str | None:
 
 RANK_SYSTEM = """You are a senior influencer-marketing strategist shortlisting creators for a brand campaign.
 Each account comes with REAL platform metrics fetched by code (never restate them differently, never invent other
-numbers), its bio, recent post titles/captions, detected sponsor evidence and up to 2 thumbnails.
+numbers), its bio, its last posts (captions/titles, newest first), detected promo evidence and up to 2 thumbnails.
 
-Score fit 0-100 for THIS brief:
-- content / niche match with the product (40%)
-- audience match: age, interests, country, language, inferred from content and tone (25%)
-- brand safety and exclusions: excluded topics or competitor sponsorships push the score down hard (20%)
-- quality: engagement, consistency, production quality visible in thumbnails, and past sponsor reads when the brand
-  prefers sponsor-friendly creators (15%)
-Calibrate: 85+ shortlist now; 70-84 strong; 50-69 possible; under 50 poor fit. Use the whole range.
-Accounts marked "metrics unavailable" were found on the web without stats: judge only what you can see, cap at 60.
+Give two scores, 0-100 each:
+- styleFit: how well the creator's CONTENT STYLE matches the creator brief and style tags (formats, tone, humour,
+  on-camera presence, UGC feel, what the brief says to avoid). Judge from the captions, post descriptions, bio and
+  thumbnails. If no creator brief is given, judge style against the product and audience.
+- productFit: product / niche relevance (could this creator credibly feature the product?), audience match (age,
+  interests, country, language from content and tone) and brand safety (excluded topics or competitor sponsorships
+  push it down hard).
+Calibrate both: 85+ shortlist now; 70-84 strong; 50-69 possible; under 50 poor. Use the whole range.
+Accounts marked "metrics unavailable" were found on the web without stats: judge only what you can see.
 
-why: one plain sentence a brand manager understands. reasons: 2-4 concrete reasons citing titles/themes.
-risks: real concerns only (e.g. "promoted Superbet in 2 recent videos", "mostly gaming content", "audience skews 13-17").
+why: one plain sentence a brand manager understands.
+reasons: 2-4 concrete reasons. The FIRST reason cites the STYLE evidence with a count taken from the listed posts
+(e.g. "4 of last 12 posts are sketches", "stand-up clips filmed at a comedy club", "talking-head devotionals in 9 of 12
+posts"); count only what is actually listed. Other reasons may cite niche, audience or promo experience.
+risks: real concerns only (e.g. "promoted Superbet in 2 recent posts", "mostly gaming content", "finance-guru tone").
 audienceEst: your ESTIMATE of country, age band and gender skew from the content, ending with "(est.)".
 language: ISO-639-1 code of the content. sponsors: brands visibly PROMOTED in the given posts (promo codes,
-"în colaborare cu", #ad, sponsored segments), names copied exactly as written; brands merely reviewed or eaten don't count.
+"în colaborare cu", #ad, #publicitate, sponsored segments, paid-partnership flag), names copied exactly as written;
+brands merely reviewed, eaten or worn don't count.
 Return exactly one item per account id."""
 
 
+PROMO_BRIEF_RE = re.compile(r"paid (?:collab|promo|partner)|already (?:do|does|did|ran|run)\w* (?:paid|ads|promo|sponsor)|"
+                            r"promoted an? |discount[- ]code|sponsor|colabor[aă]ri? pl[aă]tit|reclam|have run .{0,20}promo|"
+                            r"\b(?:do|doing|done|did) (?:an? )?ads?\b",
+                            re.I)
+
+
+def wants_promo(q: dict) -> bool:
+    """Paid-promo experience is REQUIRED (style tag or the creator brief asks for it)."""
+    if any("paid promo" in s.lower() for s in q.get("creatorStyles") or []):
+        return True
+    return bool(PROMO_BRIEF_RE.search(q.get("creatorBrief") or ""))
+
+
 def brief_text(q: dict, plan: SearchPlan | None) -> str:
-    out = [f"BRIEF\nProduct / brand: {q['product']}", f"Audience: {q.get('audience') or '-'}"]
+    out = [f"BRIEF\nProduct (what is sold): {q['product']}",
+           f"Creator brief (who we want): {q.get('creatorBrief') or '-'}",
+           f"Creator style tags: {', '.join(q.get('creatorStyles') or []) or '-'}",
+           f"Audience: {q.get('audience') or '-'}"]
     if q.get("ageRange"):
         out.append(f"Age range: {q['ageRange'][0]}-{q['ageRange'][1]}")
+    promo = "REQUIRED (must already do paid promos)" if wants_promo(q) else \
+        ("preferred" if q.get("sponsorFriendly") else "no preference")
     out += [f"Country: {q.get('country')} · languages: {', '.join(q.get('languages') or [])}",
             f"Exclude: {', '.join(q.get('exclude') or []) or '-'}",
-            f"Sponsor-friendly creators preferred: {'yes' if q.get('sponsorFriendly') else 'no preference'}"]
+            f"Paid-promo experience: {promo}"]
     if plan:
         out.append(f"Competitor brands: {', '.join(plan.competitors[:12]) or '-'}")
     return "\n".join(out) + "\n\nACCOUNTS"
@@ -786,19 +876,20 @@ def account_text(a: dict, plan: SearchPlan | None) -> str:
     if lang:
         L.append(f"heuristic content language: {lang} ({conf:.0%})")
     ev = sponsor_evidence(a)
-    if ev:
-        L.append("sponsor evidence: " + " | ".join(f"\"{e['snippet'][:110]}\" (in: {e['title'][:60]})" for e in ev[:4]))
+    L.append(f"promo evidence: {len(ev)} of last {len(a.get('recent', []))} posts" +
+             (": " + " | ".join(f"\"{e['snippet'][:100]}\" (in: {e['title'][:50]})" for e in ev[:4]) if ev else ""))
     n, words = excluded_hits(a, plan, {})
     if n:
         L.append(f"excluded-topic keyword hits in {n} posts: {', '.join(words[:5])}")
     if a.get("recent"):
-        L.append("recent posts (newest first):")
-        for r in a["recent"][:10]:
+        L.append(f"last {len(a['recent'][:12])} posts (newest first):")
+        for k, r in enumerate(a["recent"][:12], 1):
             meta = " · ".join(x for x in [(r.get("postedAt") or "")[:10],
                                           f"{C.fmt_n(r['views'])} views" if r.get("views") is not None else "",
                                           "short" if r.get("_short") and a["platform"] == "youtube" else ""] if x)
-            desc = " ".join((r.get("_desc") or "").split())[:160]
-            L.append(f"- [{meta}] {r.get('title', '')[:110]}" + (f" — {desc}" if desc and desc not in r.get("title", "") else ""))
+            desc = " ".join((r.get("_desc") or "").split())[:130]
+            title = " ".join((r.get("title") or "").split())[:110]
+            L.append(f"{k}. [{meta}] {title}" + (f" — {desc}" if desc and desc[:60] not in title else ""))
     return "\n".join(L)
 
 
@@ -816,33 +907,67 @@ def thumbs(a: dict) -> list:
 
 
 def sponsor_evidence(a: dict) -> list[dict]:
+    """Posts with paid-promo evidence: platform flag (TikTok isAd/isSponsored, IG paidPartnership) or disclosure /
+    promo-code / collaboration wording in the caption (RO + EN)."""
     ev = []
     for r in a.get("recent", []):
-        sig = C.sponsor_signals(f"{r.get('title', '')}\n{r.get('_desc', '')}")
+        text = f"{r.get('title', '')}\n{r.get('_desc', '')}"
+        sig = C.sponsor_signals(text)
         if sig or r.get("_isAd"):
-            ev.append({"title": r.get("title", ""), "url": r.get("url"), "snippet": sig[0] if sig else "marked as ad"})
+            ev.append({"title": r.get("title", ""), "url": r.get("url"),
+                       "snippet": sig[0] if sig else "marked as paid partnership by the platform",
+                       "mentions": C.mentions(text)})
     return ev
 
 
-def build_hit(a: dict, j) -> dict:
+def build_hit(a: dict, j, q: dict) -> dict:
     corpus = " ".join([a.get("bio", "")] + [f"{r.get('title', '')} {r.get('_desc', '')}" for r in a.get("recent", [])]).lower()
     sponsors = list(dict.fromkeys(s.strip() for s in j.sponsors if s.strip() and s.strip().lower() in corpus))[:8]
     ev = sponsor_evidence(a)
+    own = {a.get("handle", "").lower().lstrip("@")}
+    tagged = [m for e in ev for m in e["mentions"] if m.lower() not in own]
+    past_brands = sponsors or list(dict.fromkeys("@" + m for m in tagged))[:6]
+    # promo posts = disclosure/flag evidence OR a post naming a brand Claude saw promoted (name verified in the text)
+    ev_urls = {e["url"] for e in ev}
+    for r in a.get("recent", []):
+        text = f"{r.get('title', '')} {r.get('_desc', '')}".lower()
+        if r.get("url") not in ev_urls and any(s.lower() in text for s in sponsors):
+            ev.append({"title": r.get("title", ""), "url": r.get("url"), "snippet": "promotes " + next(
+                s for s in sponsors if s.lower() in text), "mentions": []})
+            ev_urls.add(r.get("url"))
+    promo_posts = len(ev)
     lang = a.get("language")
     if not lang:
         hl, conf = lang_of(a)
         lang = hl if hl and conf >= 0.5 else (j.language.strip().lower()[:2] or None)
-    fit = max(0, min(100, int(j.fit)))
+    style = max(0, min(100, int(j.styleFit)))
+    product = max(0, min(100, int(j.productFit)))
+    has_style = bool(q.get("creatorBrief") or q.get("creatorStyles"))
+    base = 0.55 * style + 0.45 * product if has_style else 0.25 * style + 0.75 * product
+    bonus = 0
+    if wants_promo(q):
+        if promo_posts >= 2:
+            bonus = 8
+        elif promo_posts == 1:
+            bonus = 4
+        elif a.get("verified") and len(a.get("recent", [])) >= 6:
+            bonus = -12  # required, and no promo in the last 6-12 posts
+    elif q.get("sponsorFriendly") and promo_posts:
+        bonus = 3
+    fit = max(0, min(100, round(base + bonus)))
     if not a.get("verified"):
         fit = min(fit, 60)
     hit = {k: a.get(k) for k in PUBLIC}
     hit.update({
         "language": lang, "fit": fit, "why": j.why.strip(), "reasons": j.reasons[:4], "risks": j.risks[:3],
-        "tags": j.tags[:6], "audienceEst": j.audienceEst.strip() or None, "pastSponsors": sponsors,
+        "tags": j.tags[:6], "audienceEst": j.audienceEst.strip() or None, "pastSponsors": past_brands,
         "recastable": bool(ev or sponsors),
         "recent": [{"title": r.get("title", ""), "url": r.get("url"), "thumb": r.get("thumb"), "views": r.get("views"),
                     "likes": r.get("likes"), "postedAt": r.get("postedAt")} for r in a.get("recent", [])[:6]],
+        # round 2 (CONTRACT "creator brief"): style fit + paid-promo experience
+        "styleFit": style, "promoPosts": promo_posts, "pastBrands": past_brands,
         # additive extras (not in CONTRACT, safe to ignore)
+        "productFit": product, "fitParts": {"style": style, "product": product, "promoBonus": bonus},
         "formats": a.get("formats") or [], "bio": (a.get("bio") or "")[:280],
         "engagementBasis": a.get("engagementBasis") or "views",
         "sponsorEvidence": [{"title": e["title"][:120], "url": e["url"], "snippet": e["snippet"][:160]} for e in ev[:3]],

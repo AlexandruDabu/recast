@@ -28,6 +28,7 @@ import {
   compact,
   CREATOR_STYLES,
   DISCOVER_PRESETS,
+  type DiscoverPreset,
   FOLLOWER_TIERS,
   SAMPLE_DISCOVER,
   type CreatorHit,
@@ -121,7 +122,7 @@ export function DiscoverView() {
       (r) => {
         if (!alive.current) return;
         setResult(r);
-        setQ(r.query);
+        setQ({ ...r.query, reuseFrom: undefined });
         setSample(isSample);
         if (r.status === "running") {
           setRunning(true);
@@ -132,7 +133,7 @@ export function DiscoverView() {
     );
   }, [openId]);
 
-  const run = async () => {
+  const run = async (reuseFrom?: string) => {
     if (!q.product.trim() || !q.platforms.length) {
       toast.error("Describe the product and pick at least one platform.");
       return;
@@ -146,7 +147,7 @@ export function DiscoverView() {
     setJob(null);
     setSample(false);
     try {
-      const { discoverId, job: j } = await api.discover(q);
+      const { discoverId, job: j } = await api.discover(reuseFrom ? { ...q, reuseFrom } : { ...q, reuseFrom: undefined });
       setJob(j);
       router.replace(`/scanner?d=${discoverId}`, { scroll: false });
       await follow(discoverId, j.id);
@@ -163,7 +164,16 @@ export function DiscoverView() {
   return (
     <div className="grid gap-4 xl:grid-cols-[400px_minmax(0,1fr)]">
       <div className="space-y-4">
-        <QueryBuilder q={q} setQ={setQ} running={running} onRun={run} />
+        <QueryBuilder
+          q={q}
+          setQ={setQ}
+          running={running}
+          onRun={() => run()}
+          onPreset={(p) => {
+            setQ(p.query);
+            if (p.cachedId) router.replace(`/scanner?d=${p.cachedId}`, { scroll: false });
+          }}
+        />
         {history.length > 0 && (
           <Frame index="03" label="past searches" bodyClassName="divide-y divide-border">
             {history.slice(0, 6).map((h) => (
@@ -188,7 +198,12 @@ export function DiscoverView() {
 
       <div className="min-w-0 space-y-4">
         <Funnel result={result} job={job} running={running} sample={sample} />
-        <Results result={result} running={running} sample={sample} />
+        <Results
+          result={result}
+          running={running}
+          sample={sample}
+          onRerank={result && !sample && !running ? () => run(result.reusedFrom ?? result.id) : undefined}
+        />
       </div>
     </div>
   );
@@ -201,11 +216,13 @@ function QueryBuilder({
   setQ,
   running,
   onRun,
+  onPreset,
 }: {
   q: DiscoverQuery;
   setQ: React.Dispatch<React.SetStateAction<DiscoverQuery>>;
   running: boolean;
   onRun: () => void;
+  onPreset: (p: DiscoverPreset) => void;
 }) {
   const [excludeDraft, setExcludeDraft] = useState("");
   const set = <K extends keyof DiscoverQuery>(k: K, v: DiscoverQuery[K]) => setQ((x) => ({ ...x, [k]: v }));
@@ -246,7 +263,7 @@ function QueryBuilder({
                 <button
                   key={p.key}
                   type="button"
-                  onClick={() => setQ(p.query)}
+                  onClick={() => onPreset(p)}
                   className={cn(
                     "rounded-sm border px-2 py-1 text-left transition-colors",
                     on ? "border-primary/60 bg-primary/10" : "border-border hover:border-primary/40",
@@ -618,7 +635,17 @@ function Funnel({ result, job, running, sample }: { result: DiscoverResult | nul
 
 // ───────────────────────── results
 
-function Results({ result, running, sample }: { result: DiscoverResult | null; running: boolean; sample: boolean }) {
+function Results({
+  result,
+  running,
+  sample,
+  onRerank,
+}: {
+  result: DiscoverResult | null;
+  running: boolean;
+  sample: boolean;
+  onRerank?: () => void;
+}) {
   const shortlist = useShortlist();
   const [sort, setSort] = useState<SortKey>("fit");
   const [verifiedOnly, setVerifiedOnly] = useState(false);
@@ -678,6 +705,16 @@ function Results({ result, running, sample }: { result: DiscoverResult | null; r
       label={onlyShortlist ? `shortlist · ${rows.length}` : `creators · ${rows.length}${running ? "…" : ""}`}
       actions={
         <div className="flex items-center gap-3">
+          {onRerank && !onlyShortlist && (
+            <button
+              type="button"
+              onClick={onRerank}
+              title="Re-rank these same accounts against the brief on the left. No new scraping: about 45 s."
+              className="label-mono inline-flex items-center gap-1 text-[9.5px] text-primary/80 hover:text-primary"
+            >
+              ↻ re-rank with my brief
+            </button>
+          )}
           <label className="label-mono flex items-center gap-1.5 text-[9.5px] text-muted-foreground">
             verified only <Switch size="sm" checked={verifiedOnly} onCheckedChange={setVerifiedOnly} />
           </label>
@@ -694,6 +731,16 @@ function Results({ result, running, sample }: { result: DiscoverResult | null; r
         </div>
       }
     >
+      {!onlyShortlist && (result?.warnings?.length || result?.reusedFrom) ? (
+        <div className="space-y-1 border-b border-border px-4 py-2 font-mono text-[10.5px]">
+          {result?.reusedFrom && <div className="text-muted-foreground">↻ re-ranked the accounts from search {result.reusedFrom} with this brief</div>}
+          {result?.warnings?.map((w) => (
+            <div key={w} className="text-amber">
+              ! {w}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="overflow-x-auto">
         <div className="min-w-[920px]">
           <div className="grid grid-cols-[34px_minmax(230px,1fr)_64px_76px_76px_70px_58px_70px_132px_92px] items-center gap-3 border-b border-border px-4 py-2">
@@ -841,7 +888,14 @@ function HitRow({
         <span className={cn("text-right font-mono text-[11px] tabular-nums", days != null && days > 30 ? "text-amber" : "text-muted-foreground")}>
           {days != null ? (days <= 0 ? "today" : `${days}d ago`) : h.lastPostAt ? h.lastPostAt.slice(5, 10) : "—"}
         </span>
-        <span className="flex items-center justify-end gap-2">
+        <span
+          className="flex items-center justify-end gap-2"
+          title={
+            h.fitParts
+              ? `style ${h.fitParts.style} · product ${h.fitParts.product}${h.fitParts.promoBonus ? ` · promos ${h.fitParts.promoBonus > 0 ? "+" : ""}${h.fitParts.promoBonus}` : ""}`
+              : undefined
+          }
+        >
           <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
             <span className={cn("block h-full", h.fit >= 80 ? "bg-primary" : h.fit >= 60 ? "bg-amber" : "bg-muted-foreground")} style={{ width: `${h.fit}%` }} />
           </span>

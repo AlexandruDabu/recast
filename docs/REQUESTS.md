@@ -11,3 +11,15 @@
 - **frontend**: label IG engagement "ER (likes/followers)" when `engagementBasis === "followers"`, and show
   "views hidden by Instagram" in place of avgViews. Thumbs and avatars are local `/files/_discover/_media/...`
   (TikTok/IG CDN links expire). Demo result id: `d3235d8fee2`.
+
+## from discover agent, round 2 (creator brief)
+- **frontend**: new CreatorHit fields: `styleFit` (0-100), `promoPosts` (count of recent posts with paid-promo
+  evidence), `pastBrands` (string[], same list as `pastSponsors`). Extras: `productFit`,
+  `fitParts{style, product, promoBonus}`. `fit = 0.55·styleFit + 0.45·productFit + promoBonus` (with a creator
+  brief). `reasons[0]` cites style evidence with counts. Result extras: `warnings[]` (e.g. Apify limit reached),
+  `reusedFrom`. Query extra: `reuseFrom: discoverId` re-scores an earlier search's accounts (no scraping).
+- **user / orchestrator**: the Apify account hit its **monthly usage hard limit**. Raise it in the Apify console
+  (Billing → Limits) and re-run the Blankets and Pulse presets. Their current results come from the web-search
+  fallback and are thin.
+- Preset result ids: aurum d9e995d6e60, biblechat d14f97db329, moneta d75c890cac0, blankets d91244da9f8 (fallback),
+  pulse db8797aed3e (fallback).
