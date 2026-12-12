@@ -1,0 +1,18 @@
+{
+  "duration": 14,
+  "audio": {"src": "audio.wav"},
+  "shots": [
+    {"src": "chaos.mp4", "at": 0, "dur": 5.2},
+    {"src": "freeze.png", "kind": "image", "at": 5.2, "dur": 0.8, "move": "punch-in"},
+    {"src": "main.mp4", "at": 6.0, "dur": 8.0, "move": "push"}
+  ],
+  "captions": [
+    {"text": "am lăsat pisica singură 5 minute", "start": 0, "end": 5.2, "style": "hook"},
+    {"text": "bum.", "start": 5.2, "end": 6.0, "style": "joke"},
+    {"text": "Nu ai decât", "start": 6.0, "end": 6.83, "style": "lyric"},
+    {"text": "s-o arzi la greu", "start": 6.83, "end": 8.46, "style": "lyric"},
+    {"text": "Să dai petrecere-n sufletul meu", "start": 9.92, "end": 12.86, "style": "lyric"}
+  ],
+  "drop": {"t": 5.2, "punch": 1.12},
+  "endCard": {"title": "Jackpot", "artist": "The Motans", "start": 12.9}
+}

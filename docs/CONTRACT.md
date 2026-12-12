@@ -552,3 +552,35 @@ impact (found from the crash transient), the song's strongest downbeat starts ex
 aftermath (≤ 8 s); its captions are relative to the drop (shifted to the freeze at render); `caught-dancing` = 4 s calm
 with the song quiet "on the radio", the chorus hits at 4.0 s, 8 s dance + caught (one take from the calm shot's last
 frame), 12 s total. Lyric captions always come from the timed lyrics (not the model); the model writes only the jokes.
+
+### 8.1 Edit layer: Remotion (`web/remotion/`, owner: frontend)
+
+The final edit of a Create video (captions, drop effects, end card) is rendered by Remotion, not by ffmpeg/libass. The backend makes the shots and the audio mix, writes a props JSON, and calls the CLI:
+
+```
+cd web && npx remotion render remotion/index.tsx UgcEdit <out.mp4> --props=<props.json> --public-dir=<render dir> --log=error
+```
+
+- Output: 1080×1920, 30 fps, h264 + aac. About 80 s for a 14 s video on this Mac. Fonts (Montserrat, latin-ext for ș ț ă) load from Google Fonts at render time, so network is needed.
+- Every `src` is relative to `--public-dir` (the render folder), or an absolute http(s) URL.
+- Props (`web/remotion/types.ts` is the source of truth):
+
+```ts
+{
+  duration: number,                     // seconds
+  width?: 1080, height?: 1920, fps?: 30,
+  audio?: { src, volume? },             // the final mix, starts at 0 (shots are muted unless shot.volume)
+  shots: [{ src, at, dur, kind?: "video"|"image", trimStart?, rate?, move?: "none"|"push"|"punch-in"|"handheld", volume? }],
+  captions: [{ text, start, end, style: "hook"|"lyric"|"joke", words?: [{ text, start, end }] }],
+  drop?: { t, flash?: true, shake?: true, punch?: 1.1 },   // the beat the edit hits
+  grain?: false,
+  endCard?: { title, artist, start }
+}
+```
+
+- Caption styles:
+  - `hook` is a white TikTok text sticker near the top.
+  - `joke` is a big tilted sticker mid-frame.
+  - `lyric` is word-by-word karaoke: uppercase, white with a black stroke, the current word in yellow. Pass `words` when you have word timings; otherwise words are spread by length.
+- Drop: a white flash, a camera shake and a zoom punch, all on the frame `round(t × fps)`. Put the freeze still as an `image` shot with `move: "punch-in"`.
+- Example: `web/remotion/example.chaos.json` (public dir `projects/_create/motans-jackpot/renders/v79994c464a`), rendered at `web/public/demo/create/remotion-edit-test.mp4`.

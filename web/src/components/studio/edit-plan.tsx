@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, Zap } from "lucide-react";
+import { Eye, TriangleAlert, Zap } from "lucide-react";
 import { AssetSlot, EditableLine } from "./plan-row-parts";
 import { Switch } from "@/components/ui/switch";
 import { DIFFICULTY, LANES, METHODS, shortTime } from "@/lib/lanes";
@@ -47,6 +47,16 @@ export function EditPlan({
   }
 
   const enabled = plan.filter((p) => p.enabled);
+  const offVideo = plan.filter((p) => !p.enabled && p.methods.includes("ai-video"));
+  const offUsd = offVideo.reduce((s, p) => {
+    const m = project.moments.find((x) => x.id === p.momentId)!;
+    return s + Math.max(0, m.end - m.start) * AI_VIDEO_USD_PER_SEC;
+  }, 0);
+  const switchOnVideo = () =>
+    offVideo.forEach((p) => {
+      onEdit(p.id, { confirmCost: true });
+      onToggle(p.id, true);
+    });
   const seconds = enabled.reduce((s, p) => {
     const m = project.moments.find((x) => x.id === p.momentId)!;
     return s + (m.end - m.start);
@@ -145,6 +155,24 @@ export function EditPlan({
           </span>
           <span>render target: {project.width}p · h264</span>
         </div>
+        {!job && offVideo.length > 0 && (
+          <div className="space-y-2 rounded-md border border-amber/40 bg-amber/[0.06] p-2.5">
+            <p className="flex gap-2 font-mono text-[10.5px] leading-snug text-amber">
+              <TriangleAlert className="mt-px size-3.5 shrink-0" />
+              <span>
+                {offVideo.length === 1 ? "1 product edit is" : `${offVideo.length} product edits are`} switched off, so the old product
+                stays on screen: {offVideo.map((p) => p.change.split(/[,.]/)[0]).join(" · ")}
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={switchOnVideo}
+              className="h-7 w-full rounded-[4px] border border-amber/50 font-mono text-[11px] text-amber transition hover:bg-amber/10"
+            >
+              switch on · confirm ~${offUsd.toFixed(2)} AI video
+            </button>
+          </div>
+        )}
         {job ? (
           <div className="space-y-2 rounded-md border border-primary/30 bg-primary/[0.05] p-3">
             <div className="flex items-center justify-between font-mono text-[11px]">
