@@ -8,6 +8,8 @@ import type { PlanItem, Project } from "@/lib/types";
 import type { Job } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
+const AI_VIDEO_USD_PER_SEC = 0.14;
+
 export function EditPlan({
   project,
   plan,
@@ -77,10 +79,25 @@ export function EditPlan({
                   <span className={cn("size-1.5 rounded-full", DIFFICULTY[p.difficulty].dot)} />
                   {DIFFICULTY[p.difficulty].label}
                 </span>
-                <Switch size="sm" className="ml-auto" checked={p.enabled} onCheckedChange={(v) => onToggle(p.id, v)} />
+                <Switch
+                  size="sm"
+                  className="ml-auto"
+                  checked={p.enabled}
+                  onCheckedChange={(v) => {
+                    if (p.methods.includes("ai-video")) onEdit(p.id, { confirmCost: v });
+                    onToggle(p.id, v);
+                  }}
+                />
               </div>
               <div className="space-y-2 px-3 py-2.5">
                 <p className="text-[13px] font-medium text-foreground">{p.change}</p>
+                {p.methods.includes("ai-video") && (
+                  <p className="rounded-sm border border-amber/30 bg-amber/5 px-2 py-1.5 font-mono text-[10.5px] leading-snug text-amber">
+                    AI video edit of a moving object · ~${(Math.max(0, m.end - m.start) * AI_VIDEO_USD_PER_SEC).toFixed(2)} for{" "}
+                    {Math.round(m.end - m.start)}s on screen ({`$${AI_VIDEO_USD_PER_SEC}/s`}).{" "}
+                    {p.enabled ? "Cost confirmed: renders with the next version." : "Off by default: it moves, turns and bends in hand. Switch on to confirm the cost."}
+                  </p>
+                )}
                 {p.original && (
                   <p className="line-clamp-2 text-[12px] text-muted-foreground line-through decoration-destructive/50">
                     {p.original}

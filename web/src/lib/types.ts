@@ -52,6 +52,8 @@ export type PlanItem = {
   methods: Method[];
   difficulty: Difficulty;
   enabled: boolean;
+  /** ai-video items render only with this set (paid video model) */
+  confirmCost?: boolean;
 };
 
 export type ChatMessage = {
