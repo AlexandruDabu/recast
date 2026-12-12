@@ -8,18 +8,20 @@ const VARIANTS = {
   products: {
     tab: "new products",
     title: "Different products.",
-    after: "/demo/selly-outro-newset.mp4",
+    before: "/demo/showcase/products-before.mp4",
+    after: "/demo/showcase/products-after.mp4",
     pos: 22,
-    body: "Six boxed desserts become a breakfast spread: a two-tier strawberry cake, a crate of oranges, coffee beans, sourdough and croissants, fresh juice, berries and honey. The new layout is planned around his hands, so every wave stays live, for all 1,089 frames.",
-    checks: ["6 boxed products out · 9 real props in", "his hands never pass through a prop", "wall rebuilt where the old boxes stood"],
+    body: "Six boxed desserts become a breakfast spread: a two-tier strawberry cake, a crate of oranges, coffee beans, sourdough and croissants, fresh juice, berries and honey. The layout is planned around his hands: watch both of them wave and his arm pass behind the crate.",
+    checks: ["6 boxed products out · 9 real props in", "his hands never pass through a prop", "6.3s · 158 frames · nothing flickers"],
   },
   rebrand: {
     tab: "rebrand",
     title: "New sponsor.",
-    after: "/demo/selly-outro-aurum.mp4",
+    before: "/demo/showcase/rebrand-before.mp4",
+    after: "/demo/showcase/rebrand-after.mp4",
     pos: 19,
-    body: "Every product on the desk recast from Lidl Deluxe to a new premium range, AURUM. One edited still, then occlusion masks, light follow and live grain so nothing flickers or looks pasted on.",
-    checks: ["camera lock detected · static plate method", "6 products · 43.56s · 1920×1080 @25", "original audio untouched"],
+    body: "Every product on the desk recast from Lidl Deluxe to a new premium range, AURUM, while he thanks the sponsor. One edited still, then occlusion masks, light follow and live grain so nothing flickers or looks pasted on.",
+    checks: ["camera lock detected · static plate method", "6 products · 6.1s · 1920×1080 @25", "original audio untouched"],
   },
 } as const;
 
@@ -63,7 +65,7 @@ export function Showcase() {
         </ul>
         <p className="mt-5 font-mono text-[11px] text-muted-foreground/70">drag the divider · press play</p>
       </div>
-      <ResultView key={k} before="/demo/selly-outro.mp4" after={v.after} fps={25} version={1} initialPos={v.pos} />
+      <ResultView key={k} before={v.before} after={v.after} fps={25} version={1} initialPos={v.pos} />
     </div>
   );
 }

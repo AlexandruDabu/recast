@@ -72,18 +72,22 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export const MAX_CLIP_SECONDS = 10;
+
 export const api = {
   health: () => req<{ ok: boolean; services: Record<string, boolean> }>("/api/health", { timeoutMs: 2500 }),
   projects: () => req<Project[]>("/api/projects", { timeoutMs: 4000 }),
   project: (id: string) => req<Project>(`/api/projects/${id}`, { timeoutMs: 4000 }),
 
-  createFromFile: (file: File) => {
+  /** clips are capped at MAX_CLIP_SECONDS: the backend keeps [start, start + 10] */
+  createFromFile: (file: File, start = 0) => {
     const fd = new FormData();
     fd.append("file", file);
+    fd.append("start", String(start));
     return req<{ project: Project; job: Job }>("/api/projects", { method: "POST", body: fd, timeoutMs: 300_000 });
   },
-  createFromUrl: (url: string) =>
-    req<{ project: Project; job: Job }>("/api/projects", { ...json({ url }), timeoutMs: 300_000 }),
+  createFromUrl: (url: string, start = 0) =>
+    req<{ project: Project; job: Job }>("/api/projects", { ...json({ url, start }), timeoutMs: 300_000 }),
 
   job: (jobId: string) => req<Job>(`/api/jobs/${jobId}`, { timeoutMs: 4000 }),
 
