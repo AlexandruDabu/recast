@@ -523,12 +523,16 @@ type Concept = {
   estCost: number;                           // USD
   spokenLine?: string;                       // reaction: the persona's line (first 4 s); then the song drops
   drop?: number;                             // fun formats: song time (s, on a beat) where the song/chorus hits
+  v?: 2;                                     // chaos-hook v2 (round 10): ONE shot, shots[0] also has `still` (first-frame
+                                             // prompt) and `moment` (what the freeze should show); edited in Remotion §8.1
 };
 type Render = {
   id: string; conceptId: string; status: "queued" | "running" | "done" | "failed"; jobId: string;
   video?: string; poster?: string; cost?: number; models?: string[]; error?: string;
   contact?: string; length?: number; seconds?: number; createdAt?: string; finishedAt?: string;  // contact sheet (1 fps), video s, wall s
-  sync?: { freezeFrame: number; freezeSec: number; drop: number; impactSec: number };  // chaos-hook: freeze = drop
+  sync?: { freezeFrame: number; freezeSec: number; drop: number; impactSec: number }   // chaos-hook v1: freeze = drop
+    | { momentFrame: number; momentSec: number; shotFps: number; outFrame: number;  // v2: the shot's frame that the
+        songDrop: number; songStart: number; freezeSec: number };                    // song's drop lands on (output frame @30)
 };
 ```
 
@@ -552,13 +556,18 @@ impact (found from the crash transient), the song's strongest downbeat starts ex
 aftermath (≤ 8 s); its captions are relative to the drop (shifted to the freeze at render); `caught-dancing` = 4 s calm
 with the song quiet "on the radio", the chorus hits at 4.0 s, 8 s dance + caught (one take from the calm shot's last
 frame), 12 s total. Lyric captions always come from the timed lyrics (not the model); the model writes only the jokes.
+chaos-hook v2 (`v: 2`, round 10): one Kling v4 image-to-video shot (8 s, 720p, $0.157/s) from a nano-banana-pro first
+frame; the moment (a leap, a skid) is picked from the PICTURE (Claude vision, coarse then frame-exact); the song starts at
+`songDrop - momentSec` so its drop word lands on that frame; the frame is a 2-beat freeze still (`punch-in`); the shot
+carries on after it. Edited by Remotion (hook sticker until the drop, karaoke lyrics from Scribe word timings, drop
+flash/shake/punch, end card); the ffmpeg/libass edit is only the fallback.
 
 ### 8.1 Edit layer: Remotion (`web/remotion/`, owner: frontend)
 
 The final edit of a Create video (captions, drop effects, end card) is rendered by Remotion, not by ffmpeg/libass. The backend makes the shots and the audio mix, writes a props JSON, and calls the CLI:
 
 ```
-cd web && npx remotion render remotion/index.tsx UgcEdit <out.mp4> --props=<props.json> --public-dir=<render dir> --log=error
+cd web && npx remotion render remotion/index.tsx UgcEdit <out.mp4> --props=<props.json> --public-dir=<render dir> --concurrency=2 --log=error
 ```
 
 - Output: 1080×1920, 30 fps, h264 + aac. About 80 s for a 14 s video on this Mac. Fonts (Montserrat, latin-ext for ș ț ă) load from Google Fonts at render time, so network is needed.

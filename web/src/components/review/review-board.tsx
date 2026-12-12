@@ -24,6 +24,41 @@ type Item = {
 
 const ITEMS: Item[] = [
   {
+    id: "chio-final",
+    title: "Chio · the Studio swap you asked for: bag + new line + sync-3 lips",
+    status: "rendering",
+    probe: "/demo/review/chio-bag.mp4",
+    what: "Your Studio request, run end to end: the AURUM/Deluxe bag becomes a Chio bag (Kling AI video edit), the line is rewritten for Chio, and the lips are re-synced with sync-3. Appears here when the last step (blending the new mouth into the face) finishes.",
+    look: ["is the Chio bag stable in his hand?", "any frame where the old bag flashes back?", "lips and voice"],
+    compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/chio-bag.mp4", pos: 50 },
+  },
+  {
+    id: "chio-preview",
+    title: "Chio · preview: the bag swap only (original voice, no lip sync yet)",
+    status: "ready",
+    what: "The bag part of the Chio swap, ready now. Same 10 s window, his original audio. The final version above adds the Chio voice line and new lips.",
+    look: ["is the Chio bag stable in his hand?", "logo readable?", "hands and fingers intact?"],
+    compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/chio-bag-preview.mp4", pos: 50 },
+  },
+  {
+    id: "promo-final-v3a",
+    title: "v3a · the AURUM ad with your pick: voice #3 + sync-3 lips",
+    status: "rendering",
+    probe: "/demo/review/promo-final-v3a.mp4",
+    what: "The AURUM edit re-voiced with voice #3 (one of the two you picked), mixed into his room sound, lips re-synced with sync-3.",
+    look: ["voice and lips together", "fullscreen at 1×"],
+    compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/promo-final-v3a.mp4", pos: 50 },
+  },
+  {
+    id: "promo-final-v3b",
+    title: "v3b · the AURUM ad with your pick: voice #2 + sync-3 lips",
+    status: "rendering",
+    probe: "/demo/review/promo-final-v3b.mp4",
+    what: "Same as v3a with voice #2, so you can pick the final one.",
+    look: ["voice and lips together", "which of v3a / v3b goes in the demo?"],
+    compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/promo-final-v3b.mp4", pos: 50 },
+  },
+  {
     id: "promo-final-v2",
     title: "v2 · the finished ad with the new natural voice + sync-3 lips (best model)",
     status: "rendering",
