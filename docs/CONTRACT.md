@@ -601,3 +601,14 @@ cd web && npx remotion render remotion/index.tsx UgcEdit <out.mp4> --props=<prop
   - `lyric` is word-by-word karaoke: uppercase, white with a black stroke, the current word in yellow. Pass `words` when you have word timings; otherwise words are spread by length.
 - Drop: a white flash, a camera shake and a zoom punch, all on the frame `round(t × fps)`. Put the freeze still as an `image` shot with `move: "punch-in"`.
 - Example: `web/remotion/example.chaos.json` (public dir `projects/_create/motans-jackpot/renders/v79994c464a`), rendered at `web/public/demo/create/remotion-edit-test.mp4`.
+
+### Studio sample project `selly-aurum` (orchestrator)
+- Built by `docs/scripts/build_aurum_sample.py` from finished engine outputs. Re-run it when new renders land; it is idempotent.
+- Versions:
+  - v1: AURUM bag;
+  - v2: AURUM + Romanian line + sync-3;
+  - v3: English;
+  - v4: Chio.
+- `Render.title` (optional string) is a display name for a version card; the web falls back to the first enabled edit.
+- `TranscriptLine.translation` (optional) is shown under the line as "EN".
+- The Studio now reloads `GET /chat` and `GET /plan` when it opens, so the backend should keep writing them.
