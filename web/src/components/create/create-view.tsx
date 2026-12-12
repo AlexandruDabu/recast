@@ -5,13 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
 import { Frame } from "@/components/hack/frame";
-import { SHOWCASE } from "@/lib/showcase";
+import { useLaptop } from "@/lib/showcase";
 import { pollJob, type Job } from "@/lib/api";
 import { VerticalPlayer } from "./vertical-player";
 import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
 import { cn } from "@/lib/utils";
 
 export function CreateView() {
+  const canMake = useLaptop() === true; // showcase: only while the laptop bridge is up
   const params = useSearchParams();
   const router = useRouter();
   const [songs, setSongs] = useState<Song[] | null>(null);
@@ -51,7 +52,7 @@ export function CreateView() {
             Pick a song. We find the hook and make the TikToks, with fictional creators, on the beat.
           </p>
         </div>
-        {!SHOWCASE && (
+        {canMake && (
           <button
             type="button"
             onClick={() => setAdding((a) => !a)}
@@ -173,6 +174,7 @@ function AddSong({ onDone }: { onDone: (s: Song) => void }) {
 }
 
 function SongPanel({ id }: { id: string }) {
+  const canMake = useLaptop() === true; // showcase: only while the laptop bridge is up
   const [song, setSong] = useState<Song | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [formats, setFormats] = useState<Format[]>(["cut-drop", "moment", "talk-drop", "reveal"]);
@@ -310,7 +312,7 @@ function SongPanel({ id }: { id: string }) {
           ))}
         </div>
       )}
-      {song.status === "ready" && !SHOWCASE && (
+      {song.status === "ready" && canMake && (
         <Frame label="make more">
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap gap-2">
@@ -385,6 +387,7 @@ function Timeline({ song, onSeek }: { song: Song; onSeek: (t: number) => void })
 }
 
 function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: CreateRender[]; job?: Job; onRender: () => void }) {
+  const canMake = useLaptop() === true; // showcase: only while the laptop bridge is up
   const done = renders.filter((r) => r.status === "done" && r.video);
   return (
     <Frame label={formatLabel(c.format)} index="✦">
@@ -416,7 +419,7 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
             ))}
           </div>
         )}
-        {!SHOWCASE && (
+        {canMake && (
           <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
             <span />
             <button

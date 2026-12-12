@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
+import { SHOWCASE, useLaptop } from "@/lib/showcase";
 import { STORY, storyKeyFor, type StoryKey } from "@/lib/story";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
@@ -62,14 +63,31 @@ function Bar({ current, pitch }: { current: StoryKey | null; pitch: boolean }) {
         </Link>
       </nav>
 
+      <span className="ml-auto" />
+      {SHOWCASE && <LaptopBadge />}
       {next && (
         <Link
           href={next.href}
-          className="label-mono ml-auto flex shrink-0 items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[10.5px] text-primary-foreground transition hover:brightness-110"
+          className="label-mono flex shrink-0 items-center gap-1.5 rounded-sm bg-primary px-3 py-1.5 text-[10.5px] text-primary-foreground transition hover:brightness-110"
         >
           next: {next.verb} <ArrowRight className="size-3" />
         </Link>
       )}
     </div>
+  );
+}
+
+/** Showcase only: is the real pipeline (the laptop) behind this site right now? */
+function LaptopBadge() {
+  const on = useLaptop();
+  if (on === null) return null;
+  return (
+    <span
+      title={on ? "The real pipeline runs on the laptop right now" : "Laptop offline: replaying finished versions"}
+      className={cn("label-mono flex shrink-0 items-center gap-1.5 text-[10px]", on ? "text-primary" : "text-muted-foreground")}
+    >
+      <span className={cn("size-1.5 rounded-full", on ? "animate-pulse-dot bg-primary shadow-[0_0_6px_var(--signal)]" : "bg-muted-foreground/50")} />
+      {on ? "live · laptop" : "demo"}
+    </span>
   );
 }

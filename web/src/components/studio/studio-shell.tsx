@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Brackets } from "@/components/hack/frame";
 import { api, pollJob, type Job, type Render } from "@/lib/api";
 import { greeting, simulateDirector } from "@/lib/director-sim";
-import { replayDirector, SHOWCASE } from "@/lib/showcase";
+import { laptopOnline, replayDirector, SHOWCASE, useLaptop } from "@/lib/showcase";
 import type { ChatMessage, PlanItem, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { VideoStage } from "./video-stage";
@@ -56,6 +56,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
   const [previewFrames, setPreviewFrames] = useState<PreviewFrame[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [view, setView] = useState<"source" | "ab">("source");
+  const laptop = useLaptop(); // showcase: is the laptop bridge up?
 
   // ── connect to backend, fall back to fixtures ───────────────────────────
   useEffect(() => {
@@ -171,8 +172,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
       setAssetIds(ids);
     }
 
-    if (SHOWCASE) {
-      // online demo: no backend to render, so open the closest finished version
+    // online demo with the laptop off: no backend to render, so open the closest finished version
+    const replay = async () => {
       await new Promise((r) => setTimeout(r, 900));
       const out = replayDirector(text, renders);
       setMessages((ms) => [...ms, { id: `d-${Date.now()}`, role: "director", text: out.text, at: now() }]);
@@ -182,8 +183,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         setCompareLeft(null);
         setView("ab");
       }
-      return;
-    }
+    };
+    if (SHOWCASE && !(await laptopOnline())) return replay();
 
     let reply: ChatMessage;
     let next: PlanItem[];
@@ -193,6 +194,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
       reply = res.reply;
       next = res.plan;
     } catch (e) {
+      if (SHOWCASE) return replay();
       if (mode === "live") toast.error("Director offline, using local simulation", { description: String((e as Error).message) });
       await new Promise((r) => setTimeout(r, 1200));
       ({ reply, plan: next } = simulateDirector(project, text));
@@ -207,8 +209,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
 
   // ── render ──────────────────────────────────────────────────────────────
   const recast = async () => {
-    if (SHOWCASE) {
-      toast("Online demo", { description: "Rendering runs in the full studio. Open a version to see finished renders." });
+    if (SHOWCASE && !(await laptopOnline())) {
+      toast("Online demo", { description: "The laptop that renders is offline. Open a version to see finished renders." });
       return;
     }
     if (mode !== "live") {
@@ -237,8 +239,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
   };
 
   const preview = async () => {
-    if (SHOWCASE) {
-      toast("Online demo", { description: "Previews run in the full studio." });
+    if (SHOWCASE && !(await laptopOnline())) {
+      toast("Online demo", { description: "The laptop that renders is offline." });
       return;
     }
     if (mode !== "live") {
@@ -365,7 +367,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
                   messages={messages}
                   thinking={thinking}
                   suggestions={project.suggestions}
-                  note={SHOWCASE ? 'online demo · opens finished versions · try "now in English" or "one for Chio"' : undefined}
+                  note={SHOWCASE && laptop === false ? 'online demo · opens finished versions · try "now in English" or "one for Chio"' : undefined}
                   onSend={send}
                 />
               </TabsContent>

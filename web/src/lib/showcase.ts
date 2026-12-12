@@ -1,7 +1,33 @@
+import { useEffect, useState } from "react";
 import type { Render } from "./api";
 
 /** True on the hosted, read-only showcase (Vercel): no backend, so nothing renders there. Inlined at build by next.config. */
 export const SHOWCASE = process.env.NEXT_PUBLIC_RECAST_SHOWCASE === "1";
+
+let probe: Promise<boolean> | null = null;
+
+/** Is the real pipeline reachable? Locally always; on the showcase only while the laptop bridge is up. Asked once per page load. */
+export function laptopOnline(): Promise<boolean> {
+  if (!SHOWCASE) return Promise.resolve(true);
+  probe ??= fetch("/api/health", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((d) => d?.via === "laptop")
+    .catch(() => false);
+  return probe;
+}
+
+/** null while checking. */
+export function useLaptop(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(SHOWCASE ? null : true);
+  useEffect(() => {
+    let alive = true;
+    laptopOnline().then((v) => alive && setOn(v));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return on;
+}
 
 // what people ask for → a word in the version's title
 const MATCH: [RegExp, RegExp][] = [

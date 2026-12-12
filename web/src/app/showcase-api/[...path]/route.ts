@@ -1,19 +1,34 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { viaLaptop } from "@/lib/bridge";
 import snapshot from "../../../../showcase/snapshot.json";
 
-// Read-only showcase (Vercel): the backend's GET responses, captured by docs/scripts/build_showcase.py.
-// next.config rewrites /api/* here when RECAST_SHOWCASE=1. Anything that would generate returns 503.
-const DATA = snapshot as Record<string, unknown>;
-const READ_ONLY = {
-  error: "This online demo is read-only: this step runs in the full studio. Everything shown here is real output.",
-};
+// Hosted showcase (Vercel). next.config rewrites /api/* here when RECAST_SHOWCASE=1.
+// The laptop answers when the bridge is up (real pipeline); otherwise GETs come from the captured snapshot
+// (docs/scripts/build_showcase.py) and anything that would generate says the laptop is offline.
+export const maxDuration = 300;
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
-  const { path } = await ctx.params;
-  const key = `/api/${path.join("/")}`;
-  if (key in DATA) return NextResponse.json(DATA[key]);
+const DATA = snapshot as Record<string, unknown>;
+const OFFLINE = {
+  error: "The laptop running the full studio is offline right now. Everything shown here is real output.",
+  offline: true,
+};
+type Ctx = { params: Promise<{ path: string[] }> };
+const keyOf = async (ctx: Ctx) => `/api/${(await ctx.params).path.join("/")}`;
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const key = await keyOf(ctx);
+  const live = await viaLaptop(req, key, 8000);
+  if (key === "/api/health") {
+    const body = live?.ok ? await live.json().catch(() => null) : null;
+    return NextResponse.json(body ? { ...body, via: "laptop" } : { ok: true, services: {}, via: "snapshot" });
+  }
+  if (live) return live;
+  if (key in DATA) return NextResponse.json(DATA[key], { headers: { "x-recast-source": "snapshot" } });
   return NextResponse.json({ error: `not in the showcase: ${key}` }, { status: 404 });
 }
 
-const refuse = () => NextResponse.json(READ_ONLY, { status: 503 });
-export { refuse as POST, refuse as PUT, refuse as PATCH, refuse as DELETE };
+async function write(req: NextRequest, ctx: Ctx) {
+  const live = await viaLaptop(req, await keyOf(ctx), 280_000);
+  return live ?? NextResponse.json(OFFLINE, { status: 503 });
+}
+export { write as POST, write as PUT, write as PATCH, write as DELETE };
