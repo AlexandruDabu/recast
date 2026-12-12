@@ -18,9 +18,29 @@ type Item = {
   video?: string;
   script?: { at: string; ro: string; en: string }[];
   verdict?: string;
+  /** shown as "rendering" until this file exists */
+  probe?: string;
 };
 
 const ITEMS: Item[] = [
+  {
+    id: "promo-final-v2",
+    title: "v2 · the finished ad with the new natural voice + sync-3 lips (best model)",
+    status: "rendering",
+    probe: "/demo/review/promo-final-v2.mp4",
+    what: "Same AURUM edit, re-voiced with the most natural take (newest ElevenLabs model, the whole script in one breath, his own way of talking, no pitch shifting), then lips re-synced with sync-3, the best lip-sync model.",
+    look: ["does the voice sound like him now?", "lips at 1× and fullscreen", "compare with v1 below"],
+    compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/promo-final-v2.mp4", pos: 50 },
+  },
+  {
+    id: "promo-final-sync3",
+    title: "v1 voice + sync-3 lips (to judge the lip model on its own)",
+    status: "rendering",
+    probe: "/demo/review/promo-final-sync3.mp4",
+    what: "The first voice, but lips by sync-3 instead of sync-2. Compare the mouth with v1 below; the voice is the old one.",
+    look: ["mouth only: sharper? better timed than v1?"],
+    compare: { before: "/demo/review/promo-final.mp4", after: "/demo/review/promo-final-sync3.mp4", pos: 50 },
+  },
   {
     id: "bag-swap",
     title: "Bag in his hand → AURUM truffle chips",
@@ -39,7 +59,7 @@ const ITEMS: Item[] = [
   },
   {
     id: "promo-final",
-    title: "The finished 10 s AURUM ad: new bag, new script, his voice, lip sync",
+    title: "v1 · the first full ad: first voice + sync-2 lips",
     status: "ready",
     what: "Everything together: AURUM bag and desk, the loose chip in his hand now golden like the ones on the bag, the whole 10 s re-voiced as a real ad in his cloned voice (room tone, EQ and loudness matched to his mic), lips re-synced with sync-2. Total cost of this clip ≈ $3.",
     look: ["does the voice sound like him?", "does it sound like a real promo?", "mouth at 1× and in fullscreen", "the chip in his left hand in the first second"],
@@ -65,6 +85,21 @@ const EMPTY = { stars: 0, note: "" };
 
 export function ReviewBoard() {
   const [r, setR] = useState<Ratings>({});
+  const [live, setLive] = useState<Record<string, boolean>>({});
+
+  // files that land while the page is open show up without a reload
+  useEffect(() => {
+    const check = () =>
+      ITEMS.filter((i) => i.probe).forEach((i) =>
+        fetch(i.probe!, { method: "HEAD", cache: "no-store" })
+          .then((res) => setLive((l) => (l[i.id] === res.ok ? l : { ...l, [i.id]: res.ok })))
+          .catch(() => {}),
+      );
+    check();
+    const t = setInterval(check, 15000);
+    return () => clearInterval(t);
+  }, []);
+  const statusOf = (it: Item): Status => (it.probe ? (live[it.id] ? "ready" : "rendering") : it.status);
 
   useEffect(() => {
     Promise.resolve().then(() => {
@@ -82,8 +117,10 @@ export function ReviewBoard() {
     });
 
   const copy = async () => {
-    const text = ITEMS.filter((i) => r[i.id]?.stars || r[i.id]?.note)
-      .map((i) => `${i.title}: ${r[i.id]?.stars ? `${r[i.id].stars}/5` : "no stars"}${r[i.id]?.note ? ` · ${r[i.id].note}` : ""}`)
+    const named = [...ITEMS.map((i) => [i.id, i.title] as const), ...Object.keys(r).filter((k) => k.startsWith("voice:")).map((k) => [k, k] as const)];
+    const text = named
+      .filter(([id]) => r[id]?.stars || r[id]?.note)
+      .map(([id, title]) => `${title}: ${r[id]?.stars ? `${r[id].stars}/5` : "no stars"}${r[id]?.note ? ` · ${r[id].note}` : ""}`)
       .join("\n");
     if (!text) return toast.error("Rate something first");
     await navigator.clipboard.writeText(text);
@@ -106,11 +143,17 @@ export function ReviewBoard() {
         </button>
       </div>
 
+      <VoiceBoard ratings={r} onRate={save} />
+
       {ITEMS.map((it, k) => (
-        <Frame key={it.id} index={String(k + 1).padStart(2, "0")} label={it.title} actions={<StatusChip s={it.status} />}>
+        <Frame key={it.id} index={String(k + 1).padStart(2, "0")} label={it.title} actions={<StatusChip s={statusOf(it)} />}>
           <div className="grid gap-5 p-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
             <div>
-              {it.compare ? (
+              {statusOf(it) === "rendering" ? (
+                <div className="grid aspect-video place-items-center rounded-sm border border-dashed border-border font-mono text-[12px] text-muted-foreground">
+                  rendering… lands here after QA
+                </div>
+              ) : it.compare ? (
                 <ResultView before={it.compare.before} after={it.compare.after} fps={25} version={1} initialPos={it.compare.pos} />
               ) : it.video ? (
                 <video src={it.video} controls playsInline preload="metadata" className="w-full rounded-sm border border-border bg-black" />
@@ -145,7 +188,7 @@ export function ReviewBoard() {
                   </ul>
                 </div>
               )}
-              {it.status !== "rendering" && (
+              {statusOf(it) !== "rendering" && (
                 <div className="space-y-2 border-t border-border pt-3">
                   <div className="flex items-center gap-1">
                     {[1, 2, 3, 4, 5].map((n) => (
@@ -187,4 +230,106 @@ function StatusChip({ s }: { s: Status }) {
     rendering: ["rendering", "border-border text-muted-foreground"],
   }[s];
   return <span className={cn("label-mono rounded-sm border px-2 py-0.5 text-[9.5px]", m[1])}>{m[0]}</span>;
+}
+
+type Voice = {
+  id?: string;
+  file?: string;
+  label?: string;
+  name?: string;
+  model?: string;
+  script?: unknown;
+  en?: string;
+  gloss?: unknown;
+  metrics?: Record<string, unknown>;
+  [k: string]: unknown;
+};
+
+function asLines(x: unknown): string[] {
+  if (!x) return [];
+  if (typeof x === "string") return [x];
+  if (Array.isArray(x)) return x.flatMap((y) => (typeof y === "string" ? [y] : y && typeof y === "object" ? [Object.values(y as object).filter((v) => typeof v === "string").join(" · ")] : []));
+  return [];
+}
+
+/** voice candidates the backend writes to /demo/review/voices.json: listen and rate before lip sync */
+function VoiceBoard({ ratings, onRate }: { ratings: Ratings; onRate: (id: string, patch: Partial<{ stars: number; note: string }>) => void }) {
+  const [voices, setVoices] = useState<Voice[] | null>(null);
+  useEffect(() => {
+    const load = () =>
+      fetch("/demo/review/voices.json", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((d) => {
+          const list = Array.isArray(d) ? d : d && (d.takes || d.voices || d.candidates);
+          if (Array.isArray(list)) setVoices(list as Voice[]);
+        })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <Frame index="00" label="voice candidates · listen before lip sync" actions={<StatusChip s={voices ? "ready" : "rendering"} />}>
+      {!voices ? (
+        <p className="p-4 font-mono text-[12px] text-muted-foreground">
+          generating: newest ElevenLabs model, whole script in one take, a script in his own slang, a second voice provider. Shows up here
+          automatically.
+        </p>
+      ) : (
+        <div className="grid gap-4 p-4 md:grid-cols-3">
+          {voices.map((v, i) => {
+            const id = `voice:${v.id ?? v.label ?? v.name ?? i + 1}`;
+            const file = v.file ? (v.file.startsWith("/") ? v.file : `/demo/review/${v.file}`) : `/demo/review/voice-${i + 1}.mp3`;
+            const metrics = v.metrics && typeof v.metrics === "object" ? Object.entries(v.metrics).slice(0, 6) : [];
+            return (
+              <div key={id} className="space-y-2.5 rounded-sm border border-border bg-background/50 p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-[13px] font-semibold">
+                    <span className="text-primary">#{i + 1}</span> {String(v.label ?? v.name ?? v.id ?? "take")}
+                  </span>
+                  {v.model ? <span className="font-mono text-[10px] text-muted-foreground">{String(v.model)}</span> : null}
+                </div>
+                <audio src={file} controls preload="none" className="w-full" />
+                {asLines(v.script).map((l) => (
+                  <p key={l} className="font-mono text-[11.5px]">
+                    {l}
+                  </p>
+                ))}
+                {asLines(v.en ?? v.gloss).map((l) => (
+                  <p key={l} className="font-mono text-[11px] text-muted-foreground">
+                    {l}
+                  </p>
+                ))}
+                {metrics.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {metrics.map(([k, val]) => (
+                      <span key={k} className="rounded-sm border border-border px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground">
+                        {k} {typeof val === "number" ? Math.round(val * 100) / 100 : String(val)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex items-center gap-1 pt-1">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => onRate(id, { stars: ratings[id]?.stars === n ? 0 : n })}
+                      className={cn(
+                        "size-7 rounded-sm border font-mono text-[11px] transition",
+                        (ratings[id]?.stars ?? 0) >= n ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground hover:border-primary/50",
+                      )}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Frame>
+  );
 }
