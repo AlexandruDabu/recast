@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
-import { Frame, SectionLabel } from "@/components/hack/frame";
+import { Frame } from "@/components/hack/frame";
 import { pollJob, type Job } from "@/lib/api";
 import { VerticalPlayer } from "./vertical-player";
 import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
@@ -41,15 +41,13 @@ export function CreateView() {
 
   return (
     <div className="mx-auto w-full max-w-[1500px] px-4 py-8 md:px-6">
-      <SectionLabel>step 05 · create</SectionLabel>
-      <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-mono text-3xl font-semibold tracking-tight md:text-4xl">
             One song in. <span className="text-primary text-glow">A week of UGC out.</span>
           </h1>
           <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
-            We find the hook, read the audience, pick the formats that already work for it, then generate 10–20 s vertical videos with
-            fictional creators. Captioned, on the beat, ready for TikTok and Instagram.
+            Pick a song. We find the hook and make the TikToks, with fictional creators, on the beat.
           </p>
         </div>
         <button
@@ -261,10 +259,6 @@ function SongPanel({ id }: { id: string }) {
             <div className="flex flex-wrap gap-1.5 font-mono text-[10.5px]">
               {song.bpm ? <Chip>{Math.round(song.bpm)} bpm</Chip> : null}
               {song.genre ? <Chip>{song.genre}</Chip> : null}
-              {song.language ? <Chip>{song.language}</Chip> : null}
-              {song.mood?.slice(0, 3).map((m) => (
-                <Chip key={m}>{m}</Chip>
-              ))}
             </div>
           </div>
 
@@ -283,7 +277,6 @@ function SongPanel({ id }: { id: string }) {
                 <div className="label-mono text-[10px] text-primary">
                   hook · {mmss(song.hook.start)}–{mmss(song.hook.end)}
                 </div>
-                <p className="mt-1 text-[13px] text-muted-foreground">{song.hook.why}</p>
                 <button
                   type="button"
                   onClick={() => playFrom(song.hook!.start)}
@@ -307,11 +300,18 @@ function SongPanel({ id }: { id: string }) {
         </div>
       </Frame>
 
+      {shown.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {shown.map((c) => (
+            <ConceptCard key={c.id} c={c} renders={byConcept(c.id)} job={running[c.id]} onRender={() => render(c)} />
+          ))}
+        </div>
+      )}
       {song.status === "ready" && (
-        <Frame label="formats for this audience" index="⚙">
+        <Frame label="make more">
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap gap-2">
-              {FORMATS.map((f) => {
+              {FORMATS.filter((f) => f.ready && !isLegacy(f.key)).map((f) => {
                 const on = formats.includes(f.key);
                 return (
                   <button
@@ -326,13 +326,10 @@ function SongPanel({ id }: { id: string }) {
                     )}
                   >
                     {f.label}
-                    {!f.ready && <span className="ml-1 text-[9.5px]">· soon</span>}
-                    <span className="block text-[10px] text-muted-foreground">{f.line}</span>
                   </button>
                 );
               })}
             </div>
-            {song.brief && <p className="font-mono text-[11.5px] text-muted-foreground">brief › {song.brief}</p>}
             <button
               type="button"
               disabled={thinking || formats.length === 0}
@@ -346,13 +343,6 @@ function SongPanel({ id }: { id: string }) {
         </Frame>
       )}
 
-      {shown.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {shown.map((c) => (
-            <ConceptCard key={c.id} c={c} renders={byConcept(c.id)} job={running[c.id]} onRender={() => render(c)} />
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -400,11 +390,8 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
         {done.length > 0 ? (
           <div className="flex gap-2 overflow-x-auto">
             {done.map((r) => (
-              <div key={r.id} className="w-[180px] shrink-0">
+              <div key={r.id} className="w-[190px] shrink-0">
                 <VerticalPlayer src={r.video!} poster={r.poster} />
-                <div className="mt-1 font-mono text-[10px] text-muted-foreground">
-                  {r.cost != null ? `$${r.cost.toFixed(2)}` : ""} {r.models?.join(" + ")}
-                </div>
               </div>
             ))}
           </div>
@@ -416,13 +403,8 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
             </span>
           </div>
         )}
-        {c.persona && (
-          <p className="font-mono text-[11px] text-muted-foreground">
-            <span className="text-primary">creator (fictional)</span> › {c.persona.look} · {c.persona.setting}
-          </p>
-        )}
-        <p className="text-[12.5px] text-muted-foreground">{c.why}</p>
-        {c.captions.length > 0 && (
+        {done.length === 0 && <p className="text-[12.5px] text-muted-foreground">{c.why}</p>}
+        {done.length === 0 && c.captions.length > 0 && (
           <div className="space-y-0.5 font-mono text-[11px]">
             {c.captions.slice(0, 4).map((k) => (
               <div key={k.start}>
@@ -432,9 +414,7 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
           </div>
         )}
         <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {c.shots.length} shots · ~${c.estCost.toFixed(2)}
-          </span>
+          <span />
           <button
             type="button"
             disabled={!!job}

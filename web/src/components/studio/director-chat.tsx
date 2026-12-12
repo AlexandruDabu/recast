@@ -170,14 +170,20 @@ function Message({ m }: { m: ChatMessage }) {
             </span>
           )}
         </div>
-        {m.log && (
-          <div className="space-y-0.5 border-l border-primary/30 pl-2.5 font-mono text-[10.5px] text-muted-foreground">
-            {m.log.map((l, i) => (
-              <div key={i} className={cn(l.includes("✓") && "text-primary/80")}>
-                › {l}
-              </div>
-            ))}
-          </div>
+        {m.log && m.log.length > 0 && (
+          // the agent's steps stay one click away: the answer is what people read
+          <details className="group font-mono text-[10.5px] text-muted-foreground">
+            <summary className="cursor-pointer list-none text-muted-foreground/70 hover:text-primary">
+              <span className="inline-block transition group-open:rotate-90">›</span> {m.log.length} step{m.log.length > 1 ? "s" : ""}
+            </summary>
+            <div className="mt-1 space-y-0.5 border-l border-primary/30 pl-2.5">
+              {m.log.map((l, i) => (
+                <div key={i} className={cn(l.includes("✓") && "text-primary/80")}>
+                  › {l}
+                </div>
+              ))}
+            </div>
+          </details>
         )}
         <p className="text-[13px] leading-relaxed text-foreground/90">{m.text}</p>
       </div>

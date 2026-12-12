@@ -13,14 +13,12 @@ export type StoryStep = {
   proof: string[];
 };
 
-export const STORY_BRAND = "AURUM launch";
-
 export const STORY: StoryStep[] = [
   {
     n: "01",
     key: "research",
     verb: "Research",
-    title: "Find who your buyers already watch",
+    title: "Find the creators your buyers watch",
     line: "Describe the product and the kind of creators you want. We search TikTok and Instagram, pull real stats and rank every account against your brief.",
     href: "/scanner?d=d9e995d6e60",
     module: "scanner · discover",
@@ -30,7 +28,7 @@ export const STORY: StoryStep[] = [
     n: "02",
     key: "vet",
     verb: "Vet",
-    title: "Check one creator, video by video",
+    title: "Check them, video by video",
     line: "Before any money moves, we watch their recent videos, read the audience, find past sponsors and explain every brand-safety flag.",
     href: "/scanner?id=s47dfefaa98",
     module: "scanner · deep scan",
@@ -40,7 +38,7 @@ export const STORY: StoryStep[] = [
     n: "03",
     key: "negotiate",
     verb: "Negotiate",
-    title: "Close every deal inside your budget",
+    title: "Close every deal inside budget",
     line: "Set one budget, how many creators and videos, and a fee range. The agent asks for audience data, prices each creator and negotiates like your partnerships lead.",
     href: "/negotiator?c=cbe54c1b91f",
     module: "negotiator",
@@ -50,7 +48,7 @@ export const STORY: StoryStep[] = [
     n: "04",
     key: "recast",
     verb: "Recast",
-    title: "Adapt the video anywhere",
+    title: "Remake the video for any product or language",
     line: "Once the video exists, we re-make it for a new product, city or country: the products on the desk, the product in hand, the script and the voice. No reshoot.",
     href: "/studio/selly-aurum",
     module: "studio",
@@ -60,28 +58,12 @@ export const STORY: StoryStep[] = [
     n: "05",
     key: "create",
     verb: "Create",
-    title: "Make the next videos from scratch",
+    title: "Generate new UGC videos",
     line: "With everything learned on the way (the audience, the formats that work, the brief), we generate short UGC-style videos for a song or a product: 10–20 s, captioned, on the beat, ready for TikTok and Instagram.",
     href: "/create",
     module: "create",
     proof: ["the hook found in the song", "formats picked for the audience", "fictional creators, real song"],
   },
-];
-
-/** The one step that stays human. Sits between negotiate and recast. */
-export const CREATOR_STEP = { title: "The creator films", line: "The one job we leave to them: making the content." };
-
-export const TEAM_JOBS: { job: string; us: boolean }[] = [
-  { job: "market research", us: true },
-  { job: "creator discovery", us: true },
-  { job: "vetting & brand safety", us: true },
-  { job: "outreach", us: true },
-  { job: "rate negotiation", us: true },
-  { job: "budget & CPM tracking", us: true },
-  { job: "hero content: the creator's craft", us: false },
-  { job: "content at scale: UGC for every audience", us: true },
-  { job: "localisation: city, country, language", us: true },
-  { job: "re-use for the next product", us: true },
 ];
 
 export function storyKeyFor(pathname: string, search: URLSearchParams): StoryKey | null {

@@ -67,7 +67,7 @@ def main():
     p = json.loads((SRC / "project.json").read_text())
     p.update({
         "id": PID,
-        "title": "AURUM sample // one shoot, every cut (10s)",
+        "title": "AURUM sample · one shoot, every cut",
         "video": f"/files/{PID}/source.mp4",
         "poster": f"/files/{PID}/poster.jpg",
         "notice": "Presentation sample: Selly's real 10 s sponsor read (Lidl Deluxe), recast for a fictional AURUM brand, in Romanian and English, plus a Chio cut from the same shoot.",
@@ -87,11 +87,11 @@ def main():
             it["confirmCost"] = True
 
     versions = [
-        ("raurum1bag", HERO / "promo_bag10_fixed.mp4", BAG, "2026-12-12T13:20:00Z", "AURUM · product swap only (original voice)"),
+        ("raurum1bag", HERO / "promo_bag10_fixed.mp4", BAG, "2026-12-12T13:20:00Z", "AURUM · new chips"),
         ("raurum2ro", REVIEW / f"promo-final-{ro_key}.mp4" if ro_key else None, BAG + [voice_item(*RO[ro_key], "ro")] if ro_key else [], "2026-12-12T14:20:00Z",
-         "AURUM · new Romanian line, his voice, sync-3 lips"),
-        ("raurum3en", REVIEW / "promo-final-en.mp4", BAG + [voice_item(en_line, en_line, "en")], "2026-12-12T16:40:00Z", "AURUM · English version, his voice, sync-3 lips"),
-        ("rchio4", REVIEW / "chio-bag.mp4", chio, "2026-12-12T16:30:00Z", "Chio · same shoot, another brand"),
+         "AURUM · new chips + new line"),
+        ("raurum3en", REVIEW / "promo-final-en.mp4", BAG + [voice_item(en_line, en_line, "en")], "2026-12-12T16:40:00Z", "AURUM · in English"),
+        ("rchio4", REVIEW / "chio-bag.mp4", chio, "2026-12-12T16:30:00Z", "Chio · another brand"),
     ]
     rdir = DST / "renders"
     keep = set()
@@ -113,17 +113,17 @@ def main():
     (DST / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1))
     hello = json.loads((SRC / "chat.json").read_text())[0]
     chat = [
-        {**hello, "text": hello["text"].replace("Selly Show // sponsor read (10s)", p["title"])},
+        {**hello, "text": "Found 5 promo moments. Sponsor: Lidl · Deluxe. What should this video promote now?"},
         {"id": "s-u1", "role": "user", "at": "13:12:00", "text": "make this an AURUM holiday ad: truffle chips instead of the Deluxe bag, and rewrite his line for AURUM"},
         {"id": "s-d1", "role": "director", "at": "13:12:04",
-         "text": "Planned the AURUM swap: the handheld bag and its label become AURUM black truffle & sea salt (AI video, every turn of the bag), and his line is rewritten for AURUM in his voice with sync-3 lips. The desserts on the desk stay as they are. v1 is the product only, v2 adds the new line.",
+         "text": "Done. The bag in his hand is now AURUM truffle chips (v1), and his line is rewritten for AURUM in his own voice (v2).",
          "log": ["map: aurum -> blue-chips-bag, blue-chips-logo, deluxe-range-pitch", "asset: generate AURUM gold foil bag", "qa: no frame of the old bag left, loose chip recoloured"]},
         {"id": "s-u2", "role": "user", "at": "16:30:00", "text": "now the same ad in English, for a US audience"},
         {"id": "s-d2", "role": "director", "at": "16:30:03",
-         "text": "Translated the read to natural English, re-voiced in his own cloned voice and re-synced his lips with sync-3. Same shoot, same bag: v3.",
+         "text": "Done. Same shoot, in English, his voice, lips synced (v3).",
          "log": ["translate: ro -> en, fit to 9.98 s", "voice: his clone, English", "lipsync: sync-3"]},
         {"id": "s-u3", "role": "user", "at": "16:31:00", "text": "and one for Chio chips with salt"},
-        {"id": "s-d3", "role": "director", "at": "16:31:02", "text": "Same shoot recast for Chio: bag, label and line. v4.",
+        {"id": "s-d3", "role": "director", "at": "16:31:02", "text": "Done. Chio bag, label and line (v4).",
          "log": ["map: chio swap -> blue-chips-bag, blue-chips-logo, deluxe-range-pitch"]},
     ]
     (DST / "chat.json").write_text(json.dumps(chat, ensure_ascii=False, indent=1))

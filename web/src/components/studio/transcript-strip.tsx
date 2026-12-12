@@ -33,8 +33,7 @@ export function TranscriptStrip({
   return (
     <Frame
       index="03"
-      label="transcript"
-      actions={<span className="label-mono text-muted-foreground">scribe v2 · {project.pitch.language.toLowerCase()} · word-level</span>}
+      label="what he says"
     >
       <div ref={boxRef} className="relative max-h-56 overflow-y-auto py-1">
         {project.transcript.map((line, i) => {

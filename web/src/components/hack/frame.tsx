@@ -1,8 +1,9 @@
 import { cn } from "@/lib/utils";
 
 type FrameProps = React.ComponentProps<"section"> & {
-  /** Header label, e.g. "promo map". Rendered as `[ 01 // PROMO MAP ]`. */
+  /** Header label, e.g. "promo map". Rendered as `[ PROMO MAP ]`. */
   label?: string;
+  /** Legacy section number; no longer shown. */
   index?: string;
   /** Right side of the header (badges, actions). */
   actions?: React.ReactNode;
@@ -14,7 +15,7 @@ type FrameProps = React.ComponentProps<"section"> & {
 /** Panel with terminal-style header and optional corner brackets. */
 export function Frame({
   label,
-  index,
+  index: _index, // eslint-disable-line @typescript-eslint/no-unused-vars
   actions,
   brackets = true,
   className,
@@ -36,12 +37,6 @@ export function Frame({
           {label && (
             <span className="label-mono flex items-center gap-1.5 text-muted-foreground">
               <span className="text-primary/70">[</span>
-              {index && (
-                <>
-                  <span className="text-primary">{index}</span>
-                  <span className="text-muted-foreground/50">{"//"}</span>
-                </>
-              )}
               <span className="text-foreground/90">{label}</span>
               <span className="text-primary/70">]</span>
             </span>

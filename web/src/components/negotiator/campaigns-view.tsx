@@ -207,12 +207,8 @@ export function CampaignsView() {
     <div className="mx-auto max-w-[1600px] px-6 py-8">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="label-mono text-primary">step 03 · negotiate</div>
-          <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Negotiator</h1>
-          <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
-            One budget, many creators. Each campaign sets the range and the approach; the agent prices every creator from their real audience
-            and negotiates like your partnerships lead would.
-          </p>
+          <h1 className="font-mono text-3xl font-semibold tracking-tight">Negotiate</h1>
+          <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">One budget. The agent prices every creator and closes the deals.</p>
         </div>
         {sample && <span className="label-mono rounded-[2px] border border-amber/40 px-2 py-1 text-[10px] text-amber">sample data · backend offline</span>}
       </header>

@@ -82,11 +82,9 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
   return (
     <Frame
       index="01"
-      label="viewport"
+      label="source video"
       actions={
         <>
-          <Meta k="src" v={`${project.width}×${project.height}`} />
-          <Meta k="fps" v={project.fps} className="hidden sm:flex" />
           <Meta k="tc" v={<span className="tabular-nums text-primary">{timecode(time, project.fps)}</span>} />
         </>
       }

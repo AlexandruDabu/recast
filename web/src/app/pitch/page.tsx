@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { Frame, SectionLabel } from "@/components/hack/frame";
-import { Showcase } from "@/components/home/showcase";
+import { AurumPlayer } from "@/components/home/aurum-player";
 
 export const metadata = { title: "Pitch // RECAST" };
 
@@ -94,16 +94,13 @@ export default function PitchPage() {
       <div className="relative mx-auto max-w-[1400px] space-y-20 px-4 pt-16 pb-24 md:px-6">
         {/* HERO */}
         <section className="max-w-3xl">
-          <div className="label-mono text-primary">{">"} reverseAI · hackstage AI</div>
-          <h1 className="mt-3 font-mono text-5xl font-semibold tracking-tight md:text-6xl">
+          <h1 className="font-mono text-5xl font-semibold tracking-tight md:text-6xl">
             One shoot.
             <br />
             <span className="text-primary text-glow">Every sponsor.</span>
           </h1>
           <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-muted-foreground">
-            A sponsored video is locked to one brand forever. When the deal ends the content dies, and the next brand pays for a new shoot.
-            Recast finds what a video promotes and re-renders only those parts, so the same footage can carry a new sponsor and still look
-            like it was never edited.
+            A sponsored video is stuck with one brand. Recast swaps the product, the line and the language, so the same video sells again.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -146,15 +143,12 @@ export default function PitchPage() {
               </Frame>
             ))}
           </div>
-          <p className="max-w-3xl text-[14px] leading-relaxed text-muted-foreground">
-            Every one of those deals produces footage that is tied to a single brand. Recast turns it into an asset that can be sold again.
-          </p>
         </section>
 
         {/* PROOF */}
         <section className="space-y-6">
           <SectionLabel>proof, on the judge&apos;s own video</SectionLabel>
-          <Showcase />
+          <AurumPlayer className="mx-auto max-w-4xl" />
         </section>
 
         {/* HOW */}
@@ -165,7 +159,6 @@ export default function PitchPage() {
               <Frame key={s.k} index={s.k} label={s.line} bodyClassName="p-6">
                 <h3 className="font-mono text-2xl font-semibold">{s.title}</h3>
                 <p className="mt-3 text-[14px] leading-relaxed text-muted-foreground">{s.body}</p>
-                <div className="mt-5 border-t border-border pt-3 font-mono text-[11px] text-primary/80">{s.tech}</div>
               </Frame>
             ))}
           </div>

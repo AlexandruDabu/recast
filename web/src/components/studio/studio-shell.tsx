@@ -14,7 +14,6 @@ import { VideoStage } from "./video-stage";
 import { Timeline } from "./timeline";
 import { TranscriptStrip } from "./transcript-strip";
 import { PromoCard } from "./promo-card";
-import { MomentInspector } from "./moment-inspector";
 import { DirectorChat } from "./director-chat";
 import { EditPlan } from "./edit-plan";
 import { AssetsPanel } from "./assets-panel";
@@ -22,7 +21,6 @@ import { ResultView } from "./result-view";
 import { AnalyzeConsole } from "./analyze-console";
 import { PreviewDialog, type PreviewFrame } from "./preview-dialog";
 import { VersionsStrip } from "./versions-strip";
-import { LicensePanel } from "./license-panel";
 
 type Tab = "director" | "plan" | "assets";
 type Mode = "connecting" | "live" | "demo";
@@ -262,27 +260,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
     <div className="mx-auto w-full max-w-[1600px] px-4 py-5 md:px-6">
       {/* header */}
       <div className="mb-4 flex flex-wrap items-end gap-x-6 gap-y-2">
-        <div className="min-w-0">
-          <div className="font-mono text-[11px] text-muted-foreground">
-            ~/projects/<span className="text-foreground">{project.id}</span>
-          </div>
-          <h1 className="mt-1 truncate font-mono text-xl font-semibold tracking-tight md:text-2xl">{project.title}</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 pb-1">
-          <span className="label-mono flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
-            <span className="size-1.5 rounded-full bg-primary" /> {project.status}
-          </span>
-          <span
-            className={cn(
-              "label-mono rounded-sm border px-2 py-0.5 text-[10px]",
-              mode === "live" ? "border-cyan/40 text-cyan" : "border-amber/40 text-amber/90",
-            )}
-            title={mode === "live" ? "Connected to the backend" : "Backend unreachable: showing local fixtures"}
-          >
-            {mode === "live" ? "live · backend" : mode === "demo" ? "demo · fixtures" : "connecting…"}
-          </span>
-          <span className="label-mono rounded-sm border border-border px-2 py-0.5 text-[10px] text-muted-foreground">{project.creator}</span>
-        </div>
+        <h1 className="min-w-0 truncate font-mono text-xl font-semibold tracking-tight md:text-2xl">{project.title}</h1>
         <div className="ml-auto flex items-center gap-1 pb-1">
           <ViewBtn active={view === "source"} onClick={() => setView("source")}>
             source
@@ -326,7 +304,6 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
           )}
           {renders.length > 0 && (
             <VersionsStrip
-              project={project}
               renders={renders}
               activeId={view === "ab" ? render?.id ?? null : null}
               leftId={compareLeft}
@@ -339,9 +316,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
             />
           )}
           <Timeline project={project} time={time} selectedId={selectedId} onSeek={seek} onSelect={select} />
-          <MomentInspector project={project} selectedId={selectedId} onSelect={select} />
           <TranscriptStrip project={project} time={time} onSeek={seek} />
-          <LicensePanel project={project} />
         </div>
 
         <aside className="xl:sticky xl:top-16 xl:h-[calc(100vh-6.5rem)]">

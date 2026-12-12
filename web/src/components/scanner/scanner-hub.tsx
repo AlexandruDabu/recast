@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 export function ScannerHub() {
   const search = useSearchParams();
   const mode = search.get("mode") === "scan" || search.get("id") || search.get("job") ? "scan" : "discover";
-  const tab = (m: "discover" | "scan", label: string, Icon: typeof Users, hint: string) => (
+  const tab = (m: "discover" | "scan", label: string, Icon: typeof Users) => (
     <Link
       href={m === "scan" ? "/scanner?mode=scan" : "/scanner"}
       scroll={false}
@@ -23,7 +23,6 @@ export function ScannerHub() {
       <Icon className={cn("size-4", mode === m ? "text-primary" : "text-muted-foreground")} />
       <span>
         <span className={cn("block font-mono text-[12px]", mode === m ? "text-primary" : "text-foreground")}>{label}</span>
-        <span className="block text-[11px] text-muted-foreground">{hint}</span>
       </span>
     </Link>
   );
@@ -31,16 +30,16 @@ export function ScannerHub() {
     <div className="mx-auto w-full max-w-[1600px] px-4 py-8 md:px-6">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="label-mono text-primary">steps 01–02 · research &amp; vet</div>
-          <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Creator Scanner</h1>
+          <h1 className="font-mono text-3xl font-semibold tracking-tight">{mode === "scan" ? "Check a creator" : "Find creators"}</h1>
           <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
-            Find the creators your audience already watches. Real follower, view and like counts from the platforms; AI judges the fit. Then deep-scan,
-            negotiate, and recast their past sponsor reads.
+            {mode === "scan"
+              ? "We watch their recent videos, find past sponsors and flag any risk."
+              : "Describe your product. We find the creators your buyers already watch."}
           </p>
         </div>
         <div className="flex gap-2">
-          {tab("discover", "discover", Users, "find creators that fit")}
-          {tab("scan", "deep scan", ScanSearch, "one creator, video by video")}
+          {tab("discover", "find", Users)}
+          {tab("scan", "check one", ScanSearch)}
         </div>
       </div>
       {mode === "discover" ? <DiscoverView /> : <ScannerView />}

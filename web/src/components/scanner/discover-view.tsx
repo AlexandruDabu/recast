@@ -277,7 +277,7 @@ function QueryBuilder({
             })}
           </div>
         </div>
-        <Field label="product & brand · what it is and what it does">
+        <Field label="your product">
           <Textarea
             value={q.product}
             onChange={(e) => set("product", e.target.value)}
@@ -286,7 +286,7 @@ function QueryBuilder({
             className="resize-none text-[12.5px]"
           />
         </Field>
-        <Field label="creators you want · style, tone, formats">
+        <Field label="creators you want">
           <Textarea
             value={q.creatorBrief ?? ""}
             onChange={(e) => set("creatorBrief", e.target.value)}
@@ -323,180 +323,188 @@ function QueryBuilder({
             className="resize-none text-[12.5px]"
           />
         </Field>
-        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
-          <Field label="age">
-            <div className="flex items-center gap-1.5">
-              <Num value={q.ageRange?.[0] ?? null} placeholder="min" onChange={(v) => set("ageRange", [v ?? 13, q.ageRange?.[1] ?? 65])} />
-              <span className="text-muted-foreground">–</span>
-              <Num value={q.ageRange?.[1] ?? null} placeholder="max" onChange={(v) => set("ageRange", [q.ageRange?.[0] ?? 13, v ?? 65])} />
-            </div>
-          </Field>
-          <Field label="country">
-            <select
-              value={q.country}
-              onChange={(e) => set("country", e.target.value)}
-              className="h-8 rounded-lg border border-input bg-input/30 px-2 font-mono text-[12.5px]"
-            >
-              {COUNTRIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <Field label="languages">
-          <Chips items={LANGS} on={(l) => q.languages.includes(l)} onClick={(l) => set("languages", toggle(q.languages, l))} />
-        </Field>
-        <Field label="platforms">
-          <div className="flex flex-wrap gap-1.5">
-            {PLATFORMS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                disabled={p.soon}
-                title={p.soon ? "coming soon" : undefined}
-                onClick={() => set("platforms", toggle(q.platforms, p.key))}
-                className={cn(
-                  "rounded-[3px] border px-2.5 py-1 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-40",
-                  q.platforms.includes(p.key) ? p.tone : "border-border text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {p.label}
-                {p.soon && <span className="ml-1 text-[9px]">soon</span>}
-              </button>
-            ))}
-          </div>
-        </Field>
-
-        <div className="space-y-3 rounded-md border border-border bg-background/40 p-3">
-          <div className="label-mono text-[9.5px] text-primary/80">metrics · fetched from the platform, never guessed</div>
-          <Field label={`followers ${rangeText(q.followers)}`}>
-            <div className="flex flex-wrap gap-1">
-              {FOLLOWER_TIERS.map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => clickTier(t.range)}
-                  className={cn(
-                    "rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px]",
-                    tierOn(t.range) ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
-                  )}
+        {/* everything past the brief: one click away */}
+        <details className="group rounded-[4px] border border-border">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11.5px] text-muted-foreground hover:text-foreground">
+            <span className="transition group-open:rotate-90">›</span> more filters
+          </summary>
+          <div className="space-y-4 border-t border-border p-3">
+            <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+              <Field label="age">
+                <div className="flex items-center gap-1.5">
+                  <Num value={q.ageRange?.[0] ?? null} placeholder="min" onChange={(v) => set("ageRange", [v ?? 13, q.ageRange?.[1] ?? 65])} />
+                  <span className="text-muted-foreground">–</span>
+                  <Num value={q.ageRange?.[1] ?? null} placeholder="max" onChange={(v) => set("ageRange", [q.ageRange?.[0] ?? 13, v ?? 65])} />
+                </div>
+              </Field>
+              <Field label="country">
+                <select
+                  value={q.country}
+                  onChange={(e) => set("country", e.target.value)}
+                  className="h-8 rounded-lg border border-input bg-input/30 px-2 font-mono text-[12.5px]"
                 >
-                  {t.label}
-                </button>
-              ))}
+                  {COUNTRIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </div>
-          </Field>
-          <RangeField label="typical views / post" value={q.avgViews} onChange={(v) => set("avgViews", v)} />
-          <RangeField label="avg likes / post" value={q.avgLikes} onChange={(v) => set("avgLikes", v)} />
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="min engagement %">
-              <Num value={q.minEngagement ?? null} placeholder="e.g. 3" step={0.1} onChange={(v) => set("minEngagement", v ?? undefined)} />
+            <Field label="languages">
+              <Chips items={LANGS} on={(l) => q.languages.includes(l)} onClick={(l) => set("languages", toggle(q.languages, l))} />
             </Field>
-            <Field label="posted within">
-              <div className="flex gap-1">
-                {[14, 30, 60, 90].map((d) => (
+            <Field label="platforms">
+              <div className="flex flex-wrap gap-1.5">
+                {PLATFORMS.map((p) => (
                   <button
-                    key={d}
+                    key={p.key}
                     type="button"
-                    onClick={() => set("activeDays", q.activeDays === d ? undefined : d)}
+                    disabled={p.soon}
+                    title={p.soon ? "coming soon" : undefined}
+                    onClick={() => set("platforms", toggle(q.platforms, p.key))}
                     className={cn(
-                      "rounded-[3px] border px-1.5 py-1 font-mono text-[10px]",
-                      q.activeDays === d ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-muted-foreground",
+                      "rounded-[3px] border px-2.5 py-1 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-40",
+                      q.platforms.includes(p.key) ? p.tone : "border-border text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    {d}d
+                    {p.label}
+                    {p.soon && <span className="ml-1 text-[9px]">soon</span>}
                   </button>
                 ))}
               </div>
             </Field>
-          </div>
-          <Field label="format">
-            <Chips
-              items={["long", "short"]}
-              label={(f) => (f === "long" ? "long videos" : "shorts / reels")}
-              on={(f) => (q.formats ?? []).includes(f as "long" | "short")}
-              onClick={(f) => set("formats", toggle(q.formats, f as "long" | "short"))}
-            />
-          </Field>
-        </div>
 
-        <Field label="avoid (topics, competitor brands)">
-          <div className="flex flex-wrap gap-1">
-            {[...new Set([...EXCLUDES, ...(q.exclude ?? [])])].map((x) => {
-              const on = (q.exclude ?? []).includes(x);
-              return (
-                <button
-                  key={x}
-                  type="button"
-                  onClick={() => set("exclude", toggle(q.exclude, x))}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 font-mono text-[10.5px]",
-                    on ? "border-ember/50 bg-ember/10 text-ember" : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {on && <X className="size-2.5" />}
-                  {x}
-                </button>
-              );
-            })}
+            <div className="space-y-3 rounded-md border border-border bg-background/40 p-3">
+              <div className="label-mono text-[9.5px] text-primary/80">metrics · fetched from the platform, never guessed</div>
+              <Field label={`followers ${rangeText(q.followers)}`}>
+                <div className="flex flex-wrap gap-1">
+                  {FOLLOWER_TIERS.map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => clickTier(t.range)}
+                      className={cn(
+                        "rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px]",
+                        tierOn(t.range) ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <RangeField label="typical views / post" value={q.avgViews} onChange={(v) => set("avgViews", v)} />
+              <RangeField label="avg likes / post" value={q.avgLikes} onChange={(v) => set("avgLikes", v)} />
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="min engagement %">
+                  <Num value={q.minEngagement ?? null} placeholder="e.g. 3" step={0.1} onChange={(v) => set("minEngagement", v ?? undefined)} />
+                </Field>
+                <Field label="posted within">
+                  <div className="flex gap-1">
+                    {[14, 30, 60, 90].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => set("activeDays", q.activeDays === d ? undefined : d)}
+                        className={cn(
+                          "rounded-[3px] border px-1.5 py-1 font-mono text-[10px]",
+                          q.activeDays === d ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-muted-foreground",
+                        )}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              </div>
+              <Field label="format">
+                <Chips
+                  items={["long", "short"]}
+                  label={(f) => (f === "long" ? "long videos" : "shorts / reels")}
+                  on={(f) => (q.formats ?? []).includes(f as "long" | "short")}
+                  onClick={(f) => set("formats", toggle(q.formats, f as "long" | "short"))}
+                />
+              </Field>
+            </div>
+
+            <Field label="avoid (topics, competitor brands)">
+              <div className="flex flex-wrap gap-1">
+                {[...new Set([...EXCLUDES, ...(q.exclude ?? [])])].map((x) => {
+                  const on = (q.exclude ?? []).includes(x);
+                  return (
+                    <button
+                      key={x}
+                      type="button"
+                      onClick={() => set("exclude", toggle(q.exclude, x))}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 font-mono text-[10.5px]",
+                        on ? "border-ember/50 bg-ember/10 text-ember" : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {on && <X className="size-2.5" />}
+                      {x}
+                    </button>
+                  );
+                })}
+              </div>
+              <Input
+                value={excludeDraft}
+                onChange={(e) => setExcludeDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && excludeDraft.trim()) {
+                    e.preventDefault();
+                    set("exclude", [...new Set([...(q.exclude ?? []), excludeDraft.trim()])]);
+                    setExcludeDraft("");
+                  }
+                }}
+                placeholder="+ competitor brand, press enter"
+                className="mt-1.5 h-7 font-mono text-[11.5px]"
+              />
+            </Field>
+            <Field label="lookalike of (optional)">
+              <Input
+                value={(q.seeds ?? []).join(", ")}
+                onChange={(e) =>
+                  set(
+                    "seeds",
+                    e.target.value
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  )
+                }
+                placeholder="youtube.com/@creator, @tiktokhandle"
+                className="h-8 font-mono text-[11.5px]"
+              />
+            </Field>
+            <label className="flex items-center justify-between gap-3 rounded-[4px] border border-border px-3 py-2">
+              <span>
+                <span className="block font-mono text-[11.5px]">Sponsor-friendly</span>
+                <span className="block text-[11px] text-muted-foreground">already does sponsor reads, so their videos are Recast-ready</span>
+              </span>
+              <Switch checked={!!q.sponsorFriendly} onCheckedChange={(v) => set("sponsorFriendly", v)} />
+            </label>
+            <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
+              <span>results</span>
+              <div className="flex gap-1">
+                {[10, 20, 40].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => set("limit", k)}
+                    className={cn(
+                      "rounded-[3px] border px-2 py-0.5",
+                      q.limit === k ? "border-primary/60 bg-primary/10 text-primary" : "border-border hover:text-foreground",
+                    )}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-          <Input
-            value={excludeDraft}
-            onChange={(e) => setExcludeDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && excludeDraft.trim()) {
-                e.preventDefault();
-                set("exclude", [...new Set([...(q.exclude ?? []), excludeDraft.trim()])]);
-                setExcludeDraft("");
-              }
-            }}
-            placeholder="+ competitor brand, press enter"
-            className="mt-1.5 h-7 font-mono text-[11.5px]"
-          />
-        </Field>
-        <Field label="lookalike of (optional)">
-          <Input
-            value={(q.seeds ?? []).join(", ")}
-            onChange={(e) =>
-              set(
-                "seeds",
-                e.target.value
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              )
-            }
-            placeholder="youtube.com/@creator, @tiktokhandle"
-            className="h-8 font-mono text-[11.5px]"
-          />
-        </Field>
-        <label className="flex items-center justify-between gap-3 rounded-[4px] border border-border px-3 py-2">
-          <span>
-            <span className="block font-mono text-[11.5px]">Sponsor-friendly</span>
-            <span className="block text-[11px] text-muted-foreground">already does sponsor reads, so their videos are Recast-ready</span>
-          </span>
-          <Switch checked={!!q.sponsorFriendly} onCheckedChange={(v) => set("sponsorFriendly", v)} />
-        </label>
-        <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
-          <span>results</span>
-          <div className="flex gap-1">
-            {[10, 20, 40].map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => set("limit", k)}
-                className={cn(
-                  "rounded-[3px] border px-2 py-0.5",
-                  q.limit === k ? "border-primary/60 bg-primary/10 text-primary" : "border-border hover:text-foreground",
-                )}
-              >
-                {k}
-              </button>
-            ))}
-          </div>
-        </div>
+        </details>
         <button
           type="submit"
           disabled={running}

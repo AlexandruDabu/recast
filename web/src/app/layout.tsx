@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, JetBrains_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
-import { Suspense } from "react";
 import { TopNav } from "@/components/hack/top-nav";
-import { StoryBar } from "@/components/story/story-bar";
-import { StatusBar } from "@/components/hack/status-bar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -31,11 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col">
         <TopNav />
-        <Suspense fallback={null}>
-          <StoryBar />
-        </Suspense>
         <main className="flex flex-1 flex-col pb-8">{children}</main>
-        <StatusBar />
         <div className="crt-overlay" aria-hidden />
         <Toaster theme="dark" position="bottom-right" />
       </body>

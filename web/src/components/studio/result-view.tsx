@@ -78,7 +78,6 @@ export function ResultView({
       label={`a/b compare · v${version}`}
       actions={
         <>
-          {qa?.flicker !== undefined && <Meta k="flicker" v={qa.flicker.toFixed(3)} />}
           <Meta k="tc" v={<span className="tabular-nums text-primary">{timecode(time, fps)}</span>} />
           <a
             href={after}

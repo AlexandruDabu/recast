@@ -60,8 +60,9 @@ export function Timeline({
   };
 
   const ticks = Array.from({ length: Math.floor(D / 5) + 1 }, (_, i) => i * 5);
-  const counts = LANE_ORDER.map((l) => project.moments.filter((m) => m.lane === l).length);
   const total = project.moments.length;
+  const used = LANE_ORDER.filter((l) => project.moments.some((m) => m.lane === l));
+  const lanes = used.length ? used : LANE_ORDER;
 
   return (
     <Frame
@@ -69,8 +70,7 @@ export function Timeline({
       label="promo map"
       actions={
         <span className="label-mono text-muted-foreground">
-          <span className="text-primary">{total}</span> moments ·{" "}
-          <span className="text-foreground">{counts.filter(Boolean).length}</span> lanes
+          <span className="text-primary">{total}</span> promo moments
         </span>
       }
     >
@@ -91,8 +91,8 @@ export function Timeline({
           ))}
         </div>
 
-        {/* lanes */}
-        {LANE_ORDER.map((lane, li) => {
+        {/* lanes: only the ones with something in them */}
+        {lanes.map((lane, li) => {
           const Icon = ICONS[lane];
           const meta = LANES[lane];
           const ms = project.moments.filter((m) => m.lane === lane);
@@ -104,7 +104,7 @@ export function Timeline({
                 style={{ height: h }}
                 className={cn(
                   "flex items-center gap-2 border-r border-border px-3",
-                  li < LANE_ORDER.length - 1 && "border-b border-b-hairline",
+                  li < lanes.length - 1 && "border-b border-b-hairline",
                 )}
               >
                 <Icon className={cn("size-3.5", ms.length ? meta.text : "text-muted-foreground/40")} />
@@ -118,7 +118,7 @@ export function Timeline({
                 style={{ height: h }}
                 className={cn(
                   "relative cursor-pointer",
-                  li < LANE_ORDER.length - 1 && "border-b border-b-hairline",
+                  li < lanes.length - 1 && "border-b border-b-hairline",
                   !ms.length && "bg-stripes opacity-60",
                 )}
                 onPointerDown={(e) => {
