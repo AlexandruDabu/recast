@@ -197,3 +197,64 @@ type Deal = {
 | POST | `/api/deals/{id}/simulate` | `{persona?: string}` | `Deal` + one simulated creator reply + the agent's answer |
 
 Rules: **no email is ever sent** (drafts only). Agent never offers above `maxFee` / `maxRoyaltyPct` (clamped in code). Disk: `projects/_scans/<scanId>/` (report.json, videos/, frames/), `projects/_deals/<dealId>.json`.
+
+## 6. Discover: find creators that fit (backend `backend/app/discover/`, router included by main.py)
+
+Search → enrich with REAL metrics → hard filters → AI fit ranking. Results stream in while the job runs. Every number is fetched from the platform; AI only judges fit (audience demographics are labeled estimates).
+
+```ts
+type Platform = "youtube" | "tiktok" | "instagram";
+type Range = [number | null, number | null];          // [min, max], null = open
+type DiscoverQuery = {
+  product: string;            // what you sell + brand brief
+  audience: string;           // free text: "women 18-34 into baking, students"
+  ageRange?: [number, number];
+  country: string;            // ISO-2, e.g. "RO"
+  languages: string[];        // ISO-639-1, e.g. ["ro"]
+  platforms: Platform[];
+  followers?: Range;
+  avgViews?: Range;
+  avgLikes?: Range;
+  minEngagement?: number;     // % = avgLikes / avgViews * 100
+  activeDays?: number;        // must have posted within N days
+  formats?: ("long" | "short")[];
+  exclude?: string[];         // topics/brands to avoid: "alcohol", "gambling", competitor names
+  seeds?: string[];           // lookalike creators (URLs or handles)
+  sponsorFriendly?: boolean;  // prefer creators with past sponsor reads (= Recast candidates)
+  limit?: number;             // results wanted, default 20
+};
+type CreatorHit = {
+  id: string;                 // platform:handle
+  platform: Platform; handle: string; name: string; url: string; avatar?: string | null;
+  country?: string | null; language?: string | null;
+  followers: number | null; avgViews: number | null; avgLikes: number | null; avgComments?: number | null;
+  engagement: number | null;  // %
+  postsPer30d: number | null; lastPostAt: string | null;
+  sampled: number;            // posts the averages are computed from
+  metricsSource: "youtube-api" | "yt-dlp" | "apify" | "none";
+  verified: boolean;          // metrics fetched from the platform (false = found via web, stats unavailable)
+  fit: number;                // 0-100
+  why: string;                // one line
+  reasons: string[]; risks: string[]; tags: string[];
+  audienceEst?: string | null;   // AI estimate, labeled est.
+  pastSponsors: string[]; recastable: boolean;
+  recent: { title: string; url: string; thumb?: string | null; views?: number | null; likes?: number | null; postedAt?: string | null }[];
+};
+type DiscoverResult = {
+  id: string; createdAt: string; query: DiscoverQuery;
+  status: "running" | "done" | "error";
+  searchQueries: string[];    // what the planner searched for
+  funnel: { searched: number; candidates: number; enriched: number; matched: number };
+  creators: CreatorHit[];     // ranked by fit, grows while running
+  rejected: { handle: string; platform: Platform; reason: string }[];  // why filtered out (transparency)
+};
+```
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/discover` | `DiscoverQuery` | `{discoverId, job}` · stages: plan, search, enrich, filter, rank |
+| GET | `/api/discover` | | `DiscoverResult[]` (newest first, creators trimmed to top 5) |
+| GET | `/api/discover/{id}` | | `DiscoverResult` (poll while running: creators stream in) |
+
+Hand-off: "deep scan" = `POST /api/scan {urls:[hit.url], brief: query.product}`; "negotiate" = `/negotiator?scan=<scanId>`.
+Disk: `projects/_discover/<id>.json` (+ cache of channel/profile metrics in `projects/_discover/_cache/`).

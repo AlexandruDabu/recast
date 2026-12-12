@@ -195,3 +195,175 @@ export const SAMPLE_DEAL: Deal = {
     signedAt: "2026-12-12T09:05:00Z",
   },
 };
+
+// ───────────────────────── Discover (CONTRACT §6)
+
+export type Platform = "youtube" | "tiktok" | "instagram";
+export type Range = [number | null, number | null];
+
+export type DiscoverQuery = {
+  product: string;
+  audience: string;
+  ageRange?: [number, number];
+  country: string;
+  languages: string[];
+  platforms: Platform[];
+  followers?: Range;
+  avgViews?: Range;
+  avgLikes?: Range;
+  minEngagement?: number;
+  activeDays?: number;
+  formats?: ("long" | "short")[];
+  exclude?: string[];
+  seeds?: string[];
+  sponsorFriendly?: boolean;
+  limit?: number;
+};
+
+export type CreatorHit = {
+  id: string;
+  platform: Platform;
+  handle: string;
+  name: string;
+  url: string;
+  avatar?: string | null;
+  country?: string | null;
+  language?: string | null;
+  followers: number | null;
+  avgViews: number | null;
+  avgLikes: number | null;
+  avgComments?: number | null;
+  engagement: number | null;
+  postsPer30d: number | null;
+  lastPostAt: string | null;
+  sampled: number;
+  metricsSource: "youtube-api" | "yt-dlp" | "apify" | "none";
+  verified: boolean;
+  fit: number;
+  why: string;
+  reasons: string[];
+  risks: string[];
+  tags: string[];
+  audienceEst?: string | null;
+  pastSponsors: string[];
+  recastable: boolean;
+  recent: { title: string; url: string; thumb?: string | null; views?: number | null; likes?: number | null; postedAt?: string | null }[];
+};
+
+export type DiscoverResult = {
+  id: string;
+  createdAt: string;
+  query: DiscoverQuery;
+  status: "running" | "done" | "error";
+  searchQueries: string[];
+  funnel: { searched: number; candidates: number; enriched: number; matched: number };
+  creators: CreatorHit[];
+  rejected: { handle: string; platform: Platform; reason: string }[];
+};
+
+export const DEMO_DISCOVER_QUERY: DiscoverQuery = {
+  product: "AURUM: premium dessert brand launching in Romania. Desserts for sharing: mousse, panna cotta, macarons, cheesecake.",
+  audience: "18–34, fun and family-friendly, into food, lifestyle and comedy",
+  ageRange: [18, 34],
+  country: "RO",
+  languages: ["ro"],
+  platforms: ["youtube", "tiktok"],
+  followers: [50_000, 5_000_000],
+  activeDays: 60,
+  formats: ["long", "short"],
+  exclude: ["alcohol", "gambling"],
+  seeds: [],
+  sponsorFriendly: true,
+  limit: 20,
+};
+
+const sampleHit = (i: number, p: Partial<CreatorHit>): CreatorHit => ({
+  id: `sample:${i}`,
+  platform: "youtube",
+  handle: `@sample.creator${i}`,
+  name: `Sample creator ${i}`,
+  url: "#",
+  avatar: null,
+  country: "RO",
+  language: "ro",
+  followers: null,
+  avgViews: null,
+  avgLikes: null,
+  engagement: null,
+  postsPer30d: null,
+  lastPostAt: null,
+  sampled: 0,
+  metricsSource: "none",
+  verified: false,
+  fit: 70,
+  why: "",
+  reasons: [],
+  risks: [],
+  tags: [],
+  audienceEst: null,
+  pastSponsors: [],
+  recastable: false,
+  recent: [],
+  ...p,
+});
+
+/** Shown only when the backend is unreachable. Fictional accounts, labeled "sample" in the UI. */
+export const SAMPLE_DISCOVER: DiscoverResult = {
+  id: "sample",
+  createdAt: "2026-12-12T09:00:00Z",
+  query: DEMO_DISCOVER_QUERY,
+  status: "done",
+  searchQueries: ["gustăm deserturi", "recenzie dulciuri", "vlog mâncare românia", "challenge mâncare"],
+  funnel: { searched: 160, candidates: 94, enriched: 41, matched: 3 },
+  creators: [
+    sampleHit(1, {
+      followers: 1_200_000,
+      avgViews: 410_000,
+      avgLikes: 24_000,
+      engagement: 5.9,
+      postsPer30d: 6,
+      lastPostAt: "2026-12-08",
+      sampled: 12,
+      metricsSource: "yt-dlp",
+      verified: true,
+      fit: 91,
+      why: "Tasting videos with products on the desk for the whole video, sponsor reads already native.",
+      reasons: ["Food content is a recurring format", "Audience skews 18–30 from comments and topics"],
+      risks: ["Occasional strong language"],
+      tags: ["food", "comedy", "tasting"],
+      audienceEst: "mostly 18–30, RO (estimate from content)",
+      pastSponsors: ["a supermarket chain"],
+      recastable: true,
+    }),
+    sampleHit(2, {
+      platform: "tiktok",
+      followers: 640_000,
+      avgViews: 220_000,
+      avgLikes: 18_500,
+      engagement: 8.4,
+      postsPer30d: 22,
+      lastPostAt: "2026-12-11",
+      sampled: 12,
+      metricsSource: "apify",
+      verified: true,
+      fit: 84,
+      why: "Short recipe and dessert reviews, very high engagement.",
+      tags: ["recipes", "shorts", "desserts"],
+      recastable: false,
+    }),
+    sampleHit(3, {
+      fit: 72,
+      why: "Family lifestyle vlogs, but stats could not be fetched.",
+      tags: ["family", "lifestyle"],
+    }),
+  ],
+  rejected: [{ handle: "@sample.creator9", platform: "youtube", reason: "last post 140 days ago" }],
+};
+
+export const FOLLOWER_TIERS: { key: string; label: string; range: [number, number | null] }[] = [
+  { key: "nano", label: "nano 1k–10k", range: [1_000, 10_000] },
+  { key: "micro", label: "micro 10k–100k", range: [10_000, 100_000] },
+  { key: "mid", label: "mid 100k–500k", range: [100_000, 500_000] },
+  { key: "macro", label: "macro 500k–1M", range: [500_000, 1_000_000] },
+  { key: "mega", label: "mega 1M+", range: [1_000_000, null] },
+];

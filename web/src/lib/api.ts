@@ -1,5 +1,5 @@
 import type { ChatMessage, PlanItem, Project } from "./types";
-import type { Deal, DealLimits, ScanReport } from "./growth";
+import type { Deal, DealLimits, DiscoverQuery, DiscoverResult, ScanReport } from "./growth";
 
 /**
  * Client for the FastAPI backend (docs/CONTRACT.md). Calls go through the
@@ -18,7 +18,7 @@ export class ApiError extends Error {
 
 export type Job = {
   id: string;
-  kind: "analyze" | "render" | "asset" | "preview" | "scan";
+  kind: "analyze" | "render" | "asset" | "preview" | "scan" | "discover";
   projectId: string;
   status: "queued" | "running" | "done" | "error";
   progress: number;
@@ -115,6 +115,10 @@ export const api = {
   scanReport: (id: string) => req<ScanReport>(`/api/scan/${id}`, { timeoutMs: 8000 }),
   scanRecast: (id: string, videoId: string) =>
     req<{ project: Project; job: Job }>(`/api/scan/${id}/recast`, { ...json({ videoId }), timeoutMs: 300_000 }),
+  discover: (query: DiscoverQuery) =>
+    req<{ discoverId: string; job: Job }>("/api/discover", { ...json(query), timeoutMs: 30_000 }),
+  discovers: () => req<DiscoverResult[]>("/api/discover", { timeoutMs: 4000 }),
+  discoverResult: (id: string) => req<DiscoverResult>(`/api/discover/${id}`, { timeoutMs: 8000 }),
   deals: () => req<Deal[]>("/api/deals", { timeoutMs: 4000 }),
   deal: (id: string) => req<Deal>(`/api/deals/${id}`, { timeoutMs: 8000 }),
   createDeal: (body: { scanId?: string | null; creator: string; brand: string; brief: string; limits: DealLimits }) =>

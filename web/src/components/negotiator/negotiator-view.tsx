@@ -27,9 +27,9 @@ export function NegotiatorView() {
   const dealId = search.get("deal");
 
   const [scan, setScan] = useState<ScanReport | null>(null);
-  const [creator, setCreator] = useState("");
-  const [brand, setBrand] = useState("");
-  const [brief, setBrief] = useState("");
+  const [creator, setCreator] = useState(() => search.get("creator") ?? "");
+  const [brief, setBrief] = useState(() => search.get("brief") ?? "");
+  const [brand, setBrand] = useState(() => search.get("brand") ?? brandFromBrief(search.get("brief") ?? ""));
   const [limits, setLimits] = useState<DealLimits>({
     currency: "EUR",
     targetFee: 3000,
@@ -165,7 +165,7 @@ export function NegotiatorView() {
               {scan && (
                 <div className="flex items-center justify-between rounded-[4px] border border-primary/30 bg-primary/5 px-2.5 py-1.5 font-mono text-[11px]">
                   <span className="text-muted-foreground">from scan</span>
-                  <Link href={`/scanner?id=${scan.id}`} className="text-primary hover:underline">
+                  <Link href={`/scanner?mode=scan&id=${scan.id}`} className="text-primary hover:underline">
                     {scan.name || scan.handle} · fit {scan.score}
                   </Link>
                 </div>

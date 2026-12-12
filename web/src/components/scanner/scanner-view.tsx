@@ -29,11 +29,13 @@ export function ScannerView() {
   const router = useRouter();
   const search = useSearchParams();
   const openId = search.get("id");
+  const runScanId = search.get("scan");
+  const runJobId = search.get("job");
 
   const [urls, setUrls] = useState("");
   const [brief, setBrief] = useState("");
   const [maxVideos, setMaxVideos] = useState(6);
-  const [state, setState] = useState<"idle" | "scanning" | "done" | "error">(openId ? "scanning" : "idle");
+  const [state, setState] = useState<"idle" | "scanning" | "done" | "error">(openId || runJobId ? "scanning" : "idle");
   const [job, setJob] = useState<Job | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
   const [sample, setSample] = useState(false);
@@ -62,6 +64,31 @@ export function ScannerView() {
     };
   }, [openId]);
 
+  // a scan started elsewhere (Discover → deep scan): follow its job, then open the report
+  useEffect(() => {
+    if (!runScanId || !runJobId) return;
+    let off = false;
+    pollJob(runJobId, (j) => !off && setJob(j), 1500)
+      .then(async (done) => {
+        if (off) return;
+        if (done.status === "error") throw new ApiError(done.error ?? "scan failed", 500);
+        const r = await api.scanReport(runScanId);
+        if (off) return;
+        setReport(r);
+        setSample(false);
+        setState("done");
+        router.replace(`/scanner?mode=scan&id=${runScanId}`, { scroll: false });
+      })
+      .catch((e) => {
+        if (off) return;
+        setError(e instanceof Error ? e.message : "scan failed");
+        setState("error");
+      });
+    return () => {
+      off = true;
+    };
+  }, [runScanId, runJobId, router]);
+
   const run = async () => {
     const list = urls
       .split(/[\n,]+/)
@@ -85,7 +112,7 @@ export function ScannerView() {
       setSample(false);
       setState("done");
       setRecent((xs) => [r, ...xs.filter((x) => x.id !== r.id)]);
-      router.replace(`/scanner?id=${scanId}`, { scroll: false });
+      router.replace(`/scanner?mode=scan&id=${scanId}`, { scroll: false });
     } catch (e) {
       const offline = e instanceof ApiError && (!e.status || e.status === 404);
       if (offline) {
@@ -103,18 +130,7 @@ export function ScannerView() {
   const stageIdx = job ? STAGES.findIndex((s) => job.stage?.toLowerCase().startsWith(s.key)) : -1;
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] px-4 py-8 md:px-6">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="label-mono text-primary">module 02</div>
-          <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Creator Scanner</h1>
-          <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
-            Will this creator reach your audience? Paste a channel or videos, describe the brand. We watch their latest videos and score the fit, with
-            evidence down to the second. Good fits go to the Negotiator, past sponsor reads go to Recast.
-          </p>
-        </div>
-      </div>
-
+    <div>
       <div className="grid gap-4 lg:grid-cols-[380px_minmax(0,1fr)]">
         <div className="space-y-4">
           <Frame index="01" label="target">
@@ -214,7 +230,7 @@ export function ScannerView() {
               {recent.slice(0, 6).map((r) => (
                 <Link
                   key={r.id}
-                  href={`/scanner?id=${r.id}`}
+                  href={`/scanner?mode=scan&id=${r.id}`}
                   scroll={false}
                   className={cn("flex items-center gap-3 px-4 py-2.5 hover:bg-muted/50", report?.id === r.id && "bg-primary/5")}
                 >
