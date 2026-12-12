@@ -107,7 +107,7 @@ export default function PitchPage() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
-              href="/studio/selly-promo"
+              href="/studio/selly-aurum"
               className="label-mono inline-flex items-center gap-2 rounded-sm bg-primary px-4 py-2.5 text-primary-foreground hover:bg-primary/90"
             >
               open the studio <ArrowRight className="size-3.5" />

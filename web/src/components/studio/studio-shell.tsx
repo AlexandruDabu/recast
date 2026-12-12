@@ -69,11 +69,18 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         setMode("live");
         setMessages((m) => (m.length ? m : [greeting(live)]));
         setSelectedId((s) => s ?? live.moments[0]?.id ?? null);
-        const rs = (await api.renders(id).catch(() => [] as Render[])).filter((r) => r.status === "done" && r.output);
-        if (!cancelled) {
-          setRenders(rs);
-          if (rs.length) setRender(rs.at(-1)!);
-        }
+        // reopen where the last session left off: saved Director chat, plan and versions
+        const [rs, history, saved] = await Promise.all([
+          api.renders(id).catch(() => [] as Render[]),
+          api.chat(id).catch(() => [] as ChatMessage[]),
+          api.savedPlan(id).catch(() => [] as PlanItem[]),
+        ]);
+        if (cancelled) return;
+        const done = rs.filter((r) => r.status === "done" && r.output);
+        setRenders(done);
+        if (done.length) setRender(done.at(-1)!);
+        if (history.length > 1) setMessages(history);
+        if (saved.length) setPlan((p) => (p.length ? p : saved));
       } catch {
         if (!cancelled) setMode("demo");
       }

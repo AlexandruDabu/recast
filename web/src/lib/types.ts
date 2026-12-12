@@ -25,7 +25,7 @@ export type Moment = {
   links?: string[];
 };
 
-export type TranscriptLine = { start: number; end: number; text: string };
+export type TranscriptLine = { start: number; end: number; text: string; translation?: string };
 
 export type Pitch = {
   format: string;

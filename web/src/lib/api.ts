@@ -46,6 +46,7 @@ export type Render = {
   output?: string;
   plan: PlanItem[];
   createdAt: string;
+  title?: string; // optional display name (sample projects); else the first enabled edit
   qa?: { flicker?: number; seam?: number; avSync?: number; notes?: string[] };
 };
 
@@ -111,6 +112,8 @@ export const api = {
   preview: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/preview`, json({ plan })),
   render: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/render`, json({ plan })),
   renders: (id: string) => req<Render[]>(`/api/projects/${id}/renders`),
+  chat: (id: string) => req<ChatMessage[]>(`/api/projects/${id}/chat`),
+  savedPlan: (id: string) => req<PlanItem[]>(`/api/projects/${id}/plan`),
 
   // growth: creator scanner + negotiator (CONTRACT §5)
   scan: (urls: string[], brief: string, maxVideos = 6) =>

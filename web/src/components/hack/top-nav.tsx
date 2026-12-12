@@ -12,7 +12,7 @@ const NAV: NavItem[] = [
   { href: "/", label: "story", key: "00" },
   { href: "/scanner", label: "scanner", key: "01" },
   { href: "/negotiator", label: "negotiator", key: "02" },
-  { href: "/studio/selly-promo", match: "/studio", label: "studio", key: "03" },
+  { href: "/studio/selly-aurum", match: "/studio", label: "studio", key: "03" },
   { href: "/create", label: "create", key: "04" },
   { href: "/pitch", label: "pitch", key: "05" },
 ];

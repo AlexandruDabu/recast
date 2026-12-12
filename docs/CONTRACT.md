@@ -511,7 +511,8 @@ type Song = {
 };
 
 type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast"
-  | "skit" | "chaos-hook" | "caught-dancing";   // fun formats: the song is the payoff
+  | "skit" | "chaos-hook" | "caught-dancing"    // fun formats: the song is the payoff
+  | "cut-drop" | "reveal";                     // round 10 US UGC: hard cut / light reveal ON the drop
 type Concept = {
   id: string; format: Format; title: string;
   hookLine: string;                          // on-screen text in the first second
@@ -523,6 +524,7 @@ type Concept = {
   estCost: number;                           // USD
   spokenLine?: string;                       // reaction: the persona's line (first 4 s); then the song drops
   drop?: number;                             // fun formats: song time (s, on a beat) where the song/chorus hits
+  afterLine?: string;                        // cut-drop / reveal: one small line after the drop (US English)
   v?: 2;                                     // chaos-hook v2 (round 10): ONE shot, shots[0] also has `still` (first-frame
                                              // prompt) and `moment` (what the freeze should show); edited in Remotion §8.1
 };
@@ -561,6 +563,12 @@ frame; the moment (a leap, a skid) is picked from the PICTURE (Claude vision, co
 `songDrop - momentSec` so its drop word lands on that frame; the frame is a 2-beat freeze still (`punch-in`); the shot
 carries on after it. Edited by Remotion (hook sticker until the drop, karaoke lyrics from Scribe word timings, drop
 flash/shake/punch, end card); the ffmpeg/libass edit is only the fallback.
+`cut-drop` (round 10): two real-time shots, hard cut ON the drop. Shot B's still is a nano-banana-pro/edit of shot A's
+still (same people, faces, outfits); Veo 3.1 standard i2v, 1080p, no audio ($0.20/s), 6 s each, trimmed by
+`shots[i].use` / `shots[i].trim` (s). The song starts at `songDrop - cutSec`; Remotion: hook sticker until the cut,
+flash + punch (no shake) on the cut frame, optional `afterLine`, end card. No karaoke. `sync = {cutSec, outFrame,
+songDrop, songStart}`. `reveal`: one Veo 3.1 first->last-frame shot (dim -> light); the drop lands on the frame where
+the light opens (steepest brightness rise); same edit.
 
 ### 8.1 Edit layer: Remotion (`web/remotion/`, owner: frontend)
 

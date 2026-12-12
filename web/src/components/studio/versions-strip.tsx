@@ -46,7 +46,7 @@ export function VersionsStrip({
             <VersionCard
               key={r.id}
               label={`v${r.version}`}
-              title={first?.change ?? "recast"}
+              title={r.title ?? first?.change ?? "recast"}
               sub={`${r.plan.filter((p) => p.enabled).length} edits · ${new Date(r.createdAt).toLocaleTimeString("en-GB", { hour12: false })}`}
               active={activeId === r.id}
               isLeft={leftId === r.id}

@@ -62,6 +62,12 @@ export function TranscriptStrip({
                     ◆ {hit.title}
                   </span>
                 )}
+                {line.translation && (
+                  <span className="mt-0.5 block text-[12px] italic leading-snug text-muted-foreground">
+                    <span className="label-mono mr-1.5 not-italic text-[9px] text-muted-foreground/70">EN</span>
+                    {line.translation}
+                  </span>
+                )}
               </span>
             </button>
           );

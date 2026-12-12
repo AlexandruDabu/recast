@@ -194,7 +194,7 @@ export default function Home() {
             />
             <ModuleCard
               n="03"
-              href="/studio/selly-promo"
+              href="/studio/selly-aurum"
               icon={<Clapperboard className="size-5" />}
               title="Recast Studio"
               status="online"
