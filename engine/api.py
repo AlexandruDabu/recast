@@ -179,14 +179,24 @@ def _prepare_group(project_dir: Path, src: Path, info: dict, group: dict, assets
     imgs, _ = _group_assets(group, assets)
     hero, how = None, ""
     refs: list[Path] = []
+    item_of = {}
+    for it in group["items"]:
+        aid = (it.get("asset") or {}).get("assetId")
+        if aid and aid in assets:
+            item_of[Path(assets[aid])] = it["id"]
     for p in imgs:
-        hp = cache / f"hero_from_{p.stem}.png"
+        # the backend keeps the exact crop it fed the image model next to the asset: _src_<planItemId>.jpg
+        base = next((b for b in [p.parent / f"_src_{item_of.get(p, '')}.jpg", p.parent / f"_src_{item_of.get(p, '')}.png"]
+                     if b.exists()), None)
+        hp = cache / f"hero_from_{p.stem}{'_b' if base else ''}.png"
         if hp.exists():
             hero, how = hp, f"attached image {p.name} (registered onto the shot, cached)"
             break
-        r = hero_from_image(p, src, mask_p, hp, work_dir=work, boxes=group["boxes"])
+        r = hero_from_image(p, src, mask_p, hp, work_dir=work, boxes=group["boxes"], base_image=base,
+                            progress=progress)
         if r is not None:
-            hero, how = r, f"attached image {p.name} registered onto the shot"
+            hero, how = r, f"attached image {p.name} registered onto the shot" + (
+                f", edit isolated against {base.name}" if base else "")
             break
         refs.append(p)
     if hero is None:
@@ -319,7 +329,7 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
             wd = seg_dir / f"speech_{it['id']}_work"
             replace_speech(current, float(m["start"]), float(m["end"]), audio, seg, lipsync=lips,
                            progress=_sub(progress, a, b), work_dir=wd, crf=crf_for(step - 1),
-                           qa_dir=out_dir / "qa" / f"speech_{it['id']}")
+                           qa_dir=out_dir / "qa" / f"speech_{it['id']}", face_source=src)
             current = seg
             applied.append({"id": it["id"], "method": "voice+lipsync" if lips else "voice"})
             sq = json.loads((wd / "qa.json").read_text())
@@ -367,12 +377,20 @@ def preview(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_di
     items = [it for it in plan if it.get("enabled", True)]
     log = lambda l: _say(progress, 0.01, "preview", l)  # noqa: E731
     groups, _ = _static_groups(project, items, log)
+    moments = {m["id"]: m for m in project.get("moments", [])}
+    speech = []
     for it in items:
-        if "static" not in (it.get("methods") or []):
-            log(f"preview: {it['id']} ({it.get('methods')}) has no visual key frame yet, skipped")
+        meths = set(it.get("methods") or [])
+        if "static" in meths:
+            continue
+        if "lipsync" in meths:
+            speech.append(it)
+        else:
+            log(f"preview: {it['id']} ({it.get('methods')}) has no visual key frame, skipped")
     frames: list[dict] = []
+    n_jobs = max(1, len(groups) + len(speech))
     for gi, g in enumerate(groups):
-        a, b = gi / max(1, len(groups)), (gi + 1) / max(1, len(groups))
+        a, b = gi / n_jobs, (gi + 1) / n_jobs
         try:
             prep = _prepare_group(project_dir, src, info, g, assets, _sub(progress, a, a + 0.85 * (b - a)), log)
         except Exception as e:  # noqa: BLE001
@@ -392,4 +410,24 @@ def preview(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_di
             cv2.imwrite(str(ap), cv2.cvtColor(after, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 92])
             frames.append({"momentId": m["id"], "before": str(bp), "after": str(ap), "t": round(t, 2)})
         _say(progress, b, "preview", f"key frame ready for {', '.join(it['momentId'] for it in g['items'])}")
+    # speech: lip-synced mouth crop at the middle of the line (the lip-sync result is cached and reused by render)
+    for si, it in enumerate(speech):
+        a, b = (len(groups) + si) / n_jobs, (len(groups) + si + 1) / n_jobs
+        m = moments.get(it.get("momentId"), {})
+        aid = (it.get("asset") or {}).get("assetId")
+        audio = Path(assets[aid]) if aid and aid in assets else None
+        if audio is None or not audio.exists() or audio.suffix.lower() not in AUDIO_EXT:
+            log(f"preview: {it['id']} has no audio asset yet, no speech key frame")
+            continue
+        try:
+            from .speech import replace_speech
+            wd = project_dir / "engine_cache" / f"speech_{_hash(it['momentId'], str(audio), audio.stat().st_size)}"
+            t_mid = (float(m["start"]) + float(m["end"])) / 2
+            kd = out_dir / f"{m['id']}_speech"
+            r = replace_speech(src, float(m["start"]), float(m["end"]), audio, wd / "unused.mp4", lipsync=True,
+                               work_dir=wd, progress=_sub(progress, a, b), keyframe=t_mid, keyframe_dir=kd)
+            frames.append({"momentId": m["id"], "before": r["before"], "after": r["after"], "t": r["t"]})
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            log(f"preview for {it['id']} failed: {type(e).__name__}: {str(e)[:200]}")
     return frames

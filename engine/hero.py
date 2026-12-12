@@ -316,8 +316,28 @@ def register_to_plate(img_rgb: np.ndarray, plate_rgb: np.ndarray, region: np.nda
     return warped, core | fill, int(inl.sum())
 
 
+def edit_mask_from_base(hero_full: np.ndarray, base_full: np.ndarray, cover: np.ndarray, region: np.ndarray,
+                        thr: float = 14.0, min_area: int = 40) -> np.ndarray:
+    """Where did the image model deliberately change its input? (hero vs the exact base crop it was given,
+    both registered to the plate). Returns a feathered 0..1 mask. Everything else in the hero is the model
+    re-rendering its frozen input (incl. people/objects that move in the real video) and must not be used."""
+    sel = cover & (region < 0.02)
+    off = np.median(base_full[sel].astype(np.float32) - hero_full[sel].astype(np.float32), 0) if sel.any() else 0
+    hm = np.clip(hero_full.astype(np.float32) + off, 0, 255)
+    d = np.abs(cv2.GaussianBlur(hm, (0, 0), 1.5) - cv2.GaussianBlur(base_full.astype(np.float32), (0, 0), 1.5)).max(2)
+    m = ((d > thr) & cover & (region > 0.02)).astype(np.uint8)
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    keep = np.zeros_like(m)
+    for k in range(1, n):
+        if st[k, cv2.CC_STAT_AREA] >= min_area:
+            keep[lab == k] = 1
+    keep = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13)))
+    return cv2.GaussianBlur(keep.astype(np.float32), (0, 0), 2.0) * (region > 0.02)
+
+
 def hero_from_image(image: Path, video: Path, region_mask: Path, out: Path, *, work_dir: Path,
-                    boxes=None, progress=None) -> Path | None:
+                    boxes=None, progress=None, base_image: Path | None = None) -> Path | None:
     """Turn an externally edited image of this shot (full frame or crop, e.g. a generated asset) into a hero
     still. Returns `out`, or None if the image does not register onto the shot (then it is a product reference)."""
     info = probe(video)
@@ -341,7 +361,18 @@ def hero_from_image(image: Path, video: Path, region_mask: Path, out: Path, *, w
     solid = region > 0.5
     if cover[solid].mean() < 0.995:
         return None
-    raw = np.where(cover[..., None], warped, plate)[y0:y1, x0:x1]
+    raw_full = np.where(cover[..., None], warped, plate)
+    edit_frac = None
+    if base_image is not None and Path(base_image).exists():
+        b = cv2.imread(str(base_image), cv2.IMREAD_COLOR)
+        rb = register_to_plate(cv2.cvtColor(b, cv2.COLOR_BGR2RGB), plate, region) if b is not None else None
+        if rb is not None:
+            e = edit_mask_from_base(warped, rb[0], cover & rb[1], region)
+            raw_full = (e[..., None] * raw_full.astype(np.float32) + (1 - e[..., None]) * plate).astype(np.uint8)
+            edit_frac = float((e > 0.5).sum() / max(1, (region > 0.5).sum()))
+            if progress:
+                progress(0.5, "hero", f"model edit isolated against its base crop: {100 * edit_frac:.1f}% of the region")
+    raw = raw_full[y0:y1, x0:x1]
     occ_full = None
     if (Path(work_dir) / "occupancy.npy").exists():
         rx0, ry0, rx1, ry1 = pm["roi"]
@@ -357,7 +388,8 @@ def hero_from_image(image: Path, video: Path, region_mask: Path, out: Path, *, w
     full[y0:y1, x0:x1] = hero_crop
     out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(out), cv2.cvtColor(full, cv2.COLOR_RGB2BGR))
-    (out.parent / f"{out.stem}.json").write_text(json.dumps({"source_image": str(image), **stats}, indent=1))
+    (out.parent / f"{out.stem}.json").write_text(json.dumps({"source_image": str(image), "base_image": str(base_image),
+                                                             "edit_frac": edit_frac, **stats}, indent=1))
     return out
 
 

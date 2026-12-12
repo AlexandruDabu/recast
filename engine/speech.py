@@ -92,8 +92,11 @@ def separate_vocals(mix: np.ndarray, sr: int, cache_wav: Path, progress: Progres
     mu, sd = ref.mean(), ref.std() + 1e-8
     xn = (x - mu) / sd
     out = None
+    import random
     for dev in (["mps"] if torch.backends.mps.is_available() else []) + ["cpu"]:
         try:
+            random.seed(0)  # apply_model's shift is random: keep separation (and everything keyed on it) repeatable
+            torch.manual_seed(0)
             with torch.no_grad():
                 out = apply_model(model, xn[None], device=dev, shifts=1, split=True, overlap=0.25,
                                   progress=False)[0]
@@ -164,8 +167,145 @@ def _ramp(n: int, i0: float, i1: float) -> np.ndarray:
     return (0.5 - 0.5 * np.cos(np.pi * r)).astype(np.float32)
 
 
+def _edge_fade(x: np.ndarray, sr: int, fin: float, fout: float) -> np.ndarray:
+    """Raised-cosine fade-in/out (s). TTS clips often start/end mid-waveform: a bare step there is a click."""
+    x = x.copy()
+    for n_, sl, up in ((int(fin * sr), slice(None, None), True), (int(fout * sr), slice(None, None), False)):
+        n_ = min(n_, len(x) // 2)
+        if n_ <= 1:
+            continue
+        r = (0.5 - 0.5 * np.cos(np.linspace(0, np.pi, n_))).astype(np.float32)
+        if up:
+            x[:n_] *= r
+        else:
+            x[-n_:] *= r[::-1]
+    return x
+
+
+def source_cutoff(x: np.ndarray, sr: int) -> float | None:
+    """Upper band limit of the source master (lossy codecs low-pass at ~15-17 kHz). None if full band."""
+    from scipy.signal import welch
+    m = x.mean(1) if x.ndim == 2 else x
+    f, pw = welch(m, sr, nperseg=4096)
+    d = 10 * np.log10(pw + 1e-20)
+    ref = np.median(d[(f > 8000) & (f < 12000)])
+    hi = np.where((f > 12000) & (d < ref - 30))[0]
+    if not len(hi):
+        return None
+    # first frequency from which the spectrum stays below ref-30 dB
+    for i in hi:
+        if (d[i:][f[i:] < sr / 2 * 0.98] < ref - 30).mean() > 0.95:
+            return float(f[i])
+    return None
+
+
+def _lowpass(x: np.ndarray, sr: int, fc: float) -> np.ndarray:
+    from scipy.signal import butter, sosfiltfilt
+    return sosfiltfilt(butter(8, min(fc, sr / 2 * 0.95), "lp", fs=sr, output="sos"), x).astype(np.float32)
+
+
+def _levels(x: np.ndarray, sr: int, win: float = 0.01) -> np.ndarray:
+    """10 ms RMS (dB) of the voiced frames (within 40 dB of the loudest)."""
+    m = x.mean(1) if x.ndim == 2 else x
+    k = int(win * sr)
+    n = len(m) // k
+    e = 20 * np.log10(np.sqrt((m[:n * k].reshape(n, k).astype(np.float64) ** 2).mean(1)) + 1e-9)
+    return e[e > e.max() - 40]
+
+
+def _crest(x: np.ndarray, sr: int) -> float:
+    e = _levels(x, sr)
+    return float(np.percentile(e, 95) - np.percentile(e, 50))
+
+
+def match_dynamics(new: np.ndarray, ref: np.ndarray, sr: int) -> tuple[np.ndarray, dict]:
+    """The source voice went through a mic chain with compression; TTS syllables are punchier (louder
+    peaks over the same loudness), which reads as 'pops' over a quieter bed. Fit a gentle compressor
+    (3 ms attack, 80 ms release) so the new line's 10 ms level spread (p95 - p50) matches the original's."""
+    import pedalboard
+    target, before = _crest(ref, sr), _crest(new, sr)
+    best = (abs(before - target), 1.0, new)
+    if before > target + 0.5:
+        e = _levels(new, sr)
+        thr = float(np.percentile(e, 60))
+        for ratio in np.round(np.arange(1.1, 3.01, 0.1), 2):
+            y = pedalboard.Compressor(threshold_db=thr, ratio=ratio, attack_ms=3.0, release_ms=80.0)(
+                new[None].astype(np.float32), sr)[0]
+            c = _crest(y, sr)
+            if abs(c - target) < best[0]:
+                best = (abs(c - target), ratio, y)
+    _, ratio, y = best
+    return y.astype(np.float32), {"crest_ref_db": round(target, 2), "crest_new_db": round(before, 2),
+                                  "crest_out_db": round(_crest(y, sr), 2), "comp_ratio": float(ratio)}
+
+
+def _tail_db(x: np.ndarray, sr: int) -> tuple[float, float, int]:
+    """Word-end decay: at each offset (loud 20 ms, then >15 dB down within 60 ms) the level 30-80 ms later
+    relative to the loud part. Returns (median relative level dB, median slope dB/s, count)."""
+    m = x.mean(1) if x.ndim == 2 else x
+    k = int(0.005 * sr)
+    n = len(m) // k
+    e = 20 * np.log10(np.sqrt((m[:n * k].reshape(n, k).astype(np.float64) ** 2).mean(1)) + 1e-9)
+    hi = np.percentile(e, 90)
+    rel, slopes = [], []
+    i = 4
+    while i < n - 18:
+        lvl = e[i - 4:i].mean()
+        if lvl > hi - 15 and e[i:i + 12].min() < lvl - 15:
+            tail = e[i + 6:i + 16]
+            rel.append(float(tail.mean() - lvl))
+            slopes.append(float(np.polyfit(np.arange(len(tail)) * 0.005, tail, 1)[0]))
+            i += 30
+        else:
+            i += 1
+    if len(rel) < 3:
+        return float("nan"), float("nan"), len(rel)
+    return float(np.median(rel)), float(np.median(slopes)), len(rel)
+
+
+def room_match(new: np.ndarray, ref: np.ndarray, sr: int, wet: float | None = None, room_s: float = 0.25):
+    """Put the dry TTS into the mic's room: convolve with a synthetic IR (exponential-decay noise, RT60 and
+    level estimated from the original vocals' word-end tails, 4 ms pre-delay, darker than the direct sound).
+    wet=None: pick the wet level whose word-end tails match the original's."""
+    from scipy.signal import butter, fftconvolve, sosfilt
+    t_ref, s_ref, n_ref = _tail_db(ref, sr)
+    t_new, _, n_new = _tail_db(new, sr)
+    info = {"tail_ref_db": round(t_ref, 1), "tail_new_db": round(t_new, 1), "offsets": [n_ref, n_new]}
+    # cloned voices already carry the room of the clone samples: only add room if the original's word ends
+    # ring measurably longer than the new line's (>0.5 dB more tail at 30-80 ms); the wet search then matches it
+    if wet is None and (not np.isfinite(t_ref) or not np.isfinite(t_new) or t_ref <= t_new + 0.5):
+        info["wet"] = 0.0
+        return new, info
+    rt60 = float(np.clip(-60.0 / s_ref, 0.15, 0.7)) if np.isfinite(s_ref) and s_ref < -20 else 0.3
+    rng = np.random.default_rng(0)
+    L = int(min(room_s, rt60) * sr)
+    tt = np.arange(L) / sr
+    ir = rng.standard_normal(L) * np.exp(-6.91 * tt / rt60)
+    ir = sosfilt(butter(1, 4500, "lp", fs=sr, output="sos"), ir)
+    ir = np.r_[np.zeros(int(0.004 * sr)), ir]
+    ir /= np.sqrt((ir ** 2).sum())
+    pad = np.r_[new, np.zeros(len(ir), np.float32)]
+    wetsig = fftconvolve(pad, ir)[:len(pad)].astype(np.float32)
+    dry = pad
+
+    def mixw(w):
+        y = dry + w * wetsig
+        return y * (np.sqrt((dry ** 2).mean()) / (np.sqrt((y ** 2).mean()) + 1e-12))
+
+    if wet is None:
+        best = (1e9, 0.0)
+        for w in (0.02, 0.04, 0.06, 0.08, 0.1, 0.13, 0.16, 0.2, 0.25):
+            tw = _tail_db(mixw(w)[:len(new)], sr)[0]
+            if np.isfinite(tw) and abs(tw - t_ref) < best[0]:
+                best = (abs(tw - t_ref), w)
+        wet = best[1]
+    y = mixw(wet)
+    info.update({"wet": wet, "rt60_s": round(rt60, 3), "tail_out_db": round(_tail_db(y[:len(new)], sr)[0], 1)})
+    return y.astype(np.float32), info
+
+
 def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Path, *, ctx: float = 3.0,
-                xf: float = 0.03, room: float = 0.0, progress: Progress = _noop) -> dict:
+                xf: float = 0.03, room: float | None = None, progress: Progress = _noop) -> dict:
     """Steps 1-3. Writes mix_out.wav (full length), voc_out.wav (vocals-only, full length), audio.json."""
     info = probe(video)
     sr = info.get("a_sample_rate") or 44100
@@ -194,8 +334,11 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
 
     # new line: mono, trimmed, fitted
     new = decode_audio(new_audio, sr, 1)[:, 0]
+    new = new - float(new.mean())  # DC offset
     a, b = _voiced_bounds(new, sr, rel_db=40)
     new = new[max(0, int((a - 0.03) * sr)): int((b + 0.08) * sr)]
+    # TTS clips can start/end mid-waveform (e.g. first sample 0.05): fade so the splice has no step/click
+    new = _edge_fade(new, sr, 0.008, 0.012)
     nd = len(new) / sr
     lead = 0.02
     v0 = max(v0, cut_l + xf / 2 + lead)
@@ -228,10 +371,19 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
     # match spectrum + loudness + channel balance to the original vocals of this line
     ref = voc[int(v0 * sr): int(v1 * sr)]
     new, bands = eq_match(new, ref, sr)
-    if room > 0:
-        import pedalboard
-        new = pedalboard.Reverb(room_size=0.12, damping=0.7, wet_level=room, dry_level=1.0, width=0.0)(
-            new[None], sr)[0]
+    # band limit: the source master is low-passed by its codec; TTS content above that is a tell
+    fc = source_cutoff(mix[w0:w1], sr)
+    if fc:
+        new = _lowpass(new, sr, fc)
+    new, dyn = match_dynamics(new, ref, sr)
+    # room: auto (None) estimates IR + wet from the original's word-end tails; 0 = off; >0 = fixed wet
+    room_info = {"wet": 0.0}
+    if room is None or room > 0:
+        dry_len = len(new)
+        new, room_info = room_match(new, ref, sr, wet=room)
+        # keep the reverb tail only while it still fits before the right cut (the crossfade ends it there)
+        new = new[: max(dry_len, min(len(new), int((cut_r + xf / 2 - v0) * sr)))]
+    new = _edge_fade(new, sr, 0.003, 0.02)
     l_ref, l_new = lufs(ref, sr), lufs(np.repeat(new[:, None], ch, 1), sr)
     gain_db = float(np.clip(l_ref - l_new, -18, 18))
     new = new * 10 ** (gain_db / 20)
@@ -269,7 +421,8 @@ def build_audio(video: Path, start: float, end: float, new_audio: Path, work: Pa
         "gain_db": round(gain_db, 2), "channel_balance": [round(float(x), 3) for x in bal],
         "bg_under_line_db": round(20 * np.log10(bg_speech), 1),
         "voc_level_db": round(20 * np.log10(float(np.sqrt((ref ** 2).mean() + 1e-12))), 1),
-        "peak_new_region": round(peak, 3), "xfade_ms": xf * 1000, "room": room,
+        "peak_new_region": round(peak, 3), "xfade_ms": xf * 1000, "room": room_info,
+        "source_cutoff_hz": round(fc) if fc else None, "dynamics": dyn,
     }
     if len(pauses) > sr // 4:
         meta["bg_in_pauses_db"] = round(20 * np.log10(float(np.sqrt((pauses ** 2).mean() + 1e-12))), 1)
@@ -346,6 +499,276 @@ def lower_face_mask(shape, lms: list[dict | None], face_w: float, y_top: float) 
     return a
 
 
+# ------------------------------------------------------------------ skin detail restore
+
+_WARP_NAMES = ("faceContour", "outerLips", "nose", "noseCrest", "leftEye", "rightEye")
+
+
+def _smooth_landmarks(lms: list[dict | None], radius: int = 2) -> list[dict | None]:
+    """Temporal mean of landmark positions over +-radius frames (Vision jitters by 1-2 px)."""
+    out = []
+    for i, lm in enumerate(lms):
+        if lm is None:
+            out.append(None)
+            continue
+        o = dict(lm)
+        for n in _WARP_NAMES:
+            if n not in lm:
+                continue
+            acc = [lms[j][n] for j in range(max(0, i - radius), min(len(lms), i + radius + 1))
+                   if lms[j] is not None and n in lms[j] and len(lms[j][n]) == len(lm[n])]
+            o[n] = np.mean(acc, 0).astype(np.float32)
+        out.append(o)
+    return out
+
+
+def landmark_map(lm_s: dict | None, lm_r: dict | None, shape, step: int = 8):
+    """Dense map result-pixel -> source-pixel (thin-plate spline through landmark pairs, crop border fixed)."""
+    from scipy.interpolate import RBFInterpolator
+    H, W = shape
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+    if lm_s is None or lm_r is None:
+        return gx, gy
+    pr, ps = [], []
+    for n in _WARP_NAMES:
+        if n in lm_s and n in lm_r and len(lm_s[n]) == len(lm_r[n]):
+            pr.append(lm_r[n])
+            ps.append(lm_s[n])
+    if not pr:
+        return gx, gy
+    pr, ps = np.concatenate(pr), np.concatenate(ps)
+    bx, by = np.linspace(0, W - 1, 9), np.linspace(0, H - 1, 7)
+    border = np.array([(x, 0) for x in bx] + [(x, H - 1) for x in bx] + [(0, y) for y in by]
+                      + [(W - 1, y) for y in by], np.float32)
+    rbf = RBFInterpolator(np.concatenate([pr, border]), np.concatenate([ps - pr, np.zeros_like(border)]),
+                          kernel="thin_plate_spline", smoothing=2.0)
+    yy, xx = np.mgrid[0:H:step, 0:W:step]
+    d = rbf(np.stack([xx.ravel(), yy.ravel()], 1).astype(np.float64)).reshape(xx.shape + (2,)).astype(np.float32)
+    return (gx + cv2.resize(d[..., 0], (W, H), interpolation=cv2.INTER_LINEAR),
+            gy + cv2.resize(d[..., 1], (W, H), interpolation=cv2.INTER_LINEAR))
+
+
+def _dog(g: np.ndarray) -> np.ndarray:
+    return cv2.GaussianBlur(g, (0, 0), 1.0) - cv2.GaussianBlur(g, (0, 0), 3.0)
+
+
+def _skin_region(lm: dict, shape, fw: float) -> tuple[np.ndarray, np.ndarray]:
+    """(lower-face skin mask, lips+nose exclusion) in the landmark's coordinates."""
+    m = np.zeros(shape, np.uint8)
+    fc, ny = lm["faceContour"], float(lm["nose"][:, 1].max())
+    cv2.fillConvexPoly(m, cv2.convexHull(np.concatenate([fc[fc[:, 1] > ny - 0.1 * fw], lm["outerLips"]]).astype(np.int32)), 1)
+    ex = np.zeros(shape, np.uint8)
+    cv2.fillConvexPoly(ex, cv2.convexHull(lm["outerLips"].astype(np.int32)), 1)
+    cv2.fillConvexPoly(ex, cv2.convexHull(lm["nose"].astype(np.int32)), 1)
+    ex = cv2.dilate(ex, np.ones((int(0.05 * fw) | 1,) * 2, np.uint8))
+    return (cv2.erode(m, np.ones((9, 9), np.uint8)) > 0) & (ex == 0), ex > 0
+
+
+def _face_sim(lm: dict, ref: dict) -> np.ndarray | None:
+    """Similarity transform frame -> reference face (eyes, nose, nose crest, face contour)."""
+    a, b = [], []
+    for n in ("leftEye", "rightEye", "nose", "noseCrest", "faceContour"):
+        if n in lm and n in ref and len(lm[n]) == len(ref[n]):
+            a.append(lm[n])
+            b.append(ref[n])
+    if not a:
+        return None
+    M, _ = cv2.estimateAffinePartial2D(np.concatenate(a), np.concatenate(b), method=cv2.LMEDS)
+    return M
+
+
+def _apply(M: np.ndarray, p: np.ndarray) -> np.ndarray:
+    return (M[:, :2] @ np.asarray(p, np.float32).T).T + M[:, 2]
+
+
+def track_moles(grays: list[np.ndarray], lms: list[dict | None], fw: float, thr: float = -6.0,
+                link: float = 5.0, min_len: int = 10, merge_gap: int = 12) -> list[dict]:
+    """Persistent small dark blobs (moles) on the lower face of the SOURCE frames.
+    Detections are linked in face-normalized coordinates (the head moves a lot), fragments of the same mole
+    are merged across short gaps, gaps are interpolated in face space. Returns tracks [{i: (x, y) frame px}]."""
+    ref = next((l for l in lms if l is not None and "nose" in l), None)
+    if ref is None:
+        return []
+    Ms, per = [], []
+    for g, lm in zip(grays, lms):
+        M = _face_sim(lm, ref) if lm is not None and "nose" in lm else None
+        Ms.append(M)
+        if M is None:
+            per.append(np.zeros((0, 2), np.float32))
+            continue
+        d = _dog(g)
+        skin, _ = _skin_region(lm, g.shape, fw)
+        mn = (d == cv2.erode(d, np.ones((7, 7), np.float32))) & (d < thr) & skin
+        ys, xs = np.where(mn)
+        per.append(_apply(M, np.stack([xs, ys], 1).astype(np.float32)) if len(xs) else np.zeros((0, 2), np.float32))
+    tracks: list[dict] = []
+    for i, pts in enumerate(per):
+        used = set()
+        for tr in tracks:
+            last_i = max(tr)
+            if not (0 < i - last_i <= 3) or not len(pts):
+                continue
+            dist = np.hypot(*(pts - tr[last_i]).T)
+            j = int(np.argmin(dist))
+            if dist[j] <= link and j not in used:
+                tr[i] = pts[j]
+                used.add(j)
+        for j in range(len(pts)):
+            if j not in used:
+                tracks.append({i: pts[j]})
+    # merge fragments of the same mole (non-overlapping in time, close in face space)
+    tracks = [t for t in tracks if len(t) >= 3]
+    tracks.sort(key=lambda t: min(t))
+    merged = True
+    while merged:
+        merged = False
+        for a in tracks:
+            for b in tracks:
+                if a is b or min(b) <= max(a) or min(b) - max(a) > merge_gap:
+                    continue
+                if np.hypot(*(b[min(b)] - a[max(a)])) <= link * 1.5:
+                    a.update(b)
+                    tracks.remove(b)
+                    merged = True
+                    break
+            if merged:
+                break
+    out = []
+    for tr in tracks:
+        if len(tr) < min_len:
+            continue
+        ks = sorted(tr)
+        full = {}
+        for a, b in zip(ks[:-1], ks[1:]):
+            for k in range(a, b):
+                u = (k - a) / (b - a)
+                full[k] = (1 - u) * tr[a] + u * tr[b]
+        full[ks[-1]] = tr[ks[-1]]
+        fr = {}
+        for k, q in full.items():  # back to frame pixels
+            if Ms[k] is None:
+                continue
+            Mi = cv2.invertAffineTransform(Ms[k])
+            fr[k] = _apply(Mi, q[None])[0].astype(np.float32)
+        if len(fr) >= min_len:
+            out.append(fr)
+    return out
+
+
+def restore_detail(srcs: list[np.ndarray], ress: list[np.ndarray], lms_s: list, lms_r: list, fw: float, *,
+                   offsets: np.ndarray | None = None, sigma_tex: float = 1.5, sigma_mole: float = 4.0,
+                   progress: Progress = _noop) -> tuple[list, dict]:
+    """Put the SOURCE's own skin detail back onto the lip-synced lower face (frequency separation).
+    - texture (pores, stubble, grain): band < sigma_tex, warped by a temporally smoothed landmark TPS, everywhere
+      on the skin except the lips/mouth opening (and nose), feathered
+    - moles: tracked in the source, mapped into the synced frame (snapped to the model's own copy when it kept
+      one), pasted with a wider band (< sigma_mole) so they keep their full contrast
+    srcs/ress: uint8 RGB crops (same size); offsets: per-frame RGB color offset added to the result first.
+    Returns (uint8 outputs, stats)."""
+    off = (lambda i: offsets[i][None, None, :].astype(np.float32)) if offsets is not None else (lambda i: 0.0)
+    res_f = lambda i: np.clip(ress[i].astype(np.float32) + off(i), 0, 255)  # noqa: E731
+    n = len(srcs)
+    H, W = srcs[0].shape[:2]
+    ls, lr = _smooth_landmarks(lms_s), _smooth_landmarks(lms_r)
+    grays = [cv2.cvtColor(s, cv2.COLOR_RGB2GRAY).astype(np.float32) for s in srcs]
+    tracks = track_moles(grays, lms_s, fw)
+    _log(progress, 0.66, "detail", f"{len(tracks)} mole track(s) in the source")
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+    r_m = max(4, int(round(0.028 * fw)))  # mole disc radius (~6 px at a 217 px face)
+    maps, pos = [], [dict() for _ in tracks]
+    for i in range(n):
+        mx, my = landmark_map(ls[i], lr[i], (H, W))
+        maps.append((mx, my))
+        gr = cv2.cvtColor(res_f(i).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        dr = _dog(gr)
+        for t, tr in enumerate(tracks):
+            if i not in tr:
+                continue
+            ps = tr[i]
+            pr = ps.copy()
+            for _ in range(4):  # invert the map by fixed-point iteration
+                xi, yi = int(np.clip(round(pr[0]), 0, W - 1)), int(np.clip(round(pr[1]), 0, H - 1))
+                pr = ps - np.array([mx[yi, xi] - xi, my[yi, xi] - yi], np.float32)
+            # snap to the model's own copy of the mole if it kept one nearby
+            x0, y0 = int(round(pr[0])) - 4, int(round(pr[1])) - 4
+            if 0 <= x0 and 0 <= y0 and x0 + 9 <= W and y0 + 9 <= H:
+                win = dr[y0:y0 + 9, x0:x0 + 9]
+                k = np.unravel_index(np.argmin(win), win.shape)
+                if win[k] < -5:
+                    pr = np.array([x0 + k[1], y0 + k[0]], np.float32)
+            pos[t][i] = pr
+    for t in range(len(tracks)):  # temporal smoothing of target positions
+        ks = sorted(pos[t])
+        sm = {k: np.mean([pos[t][j] for j in range(k - 2, k + 3) if j in pos[t]], 0) for k in ks}
+        pos[t] = sm
+    # lips: the model renders them smoother than the camera; boost the fine band to the source's energy
+    def lip_mask(lm):
+        m = np.zeros((H, W), np.uint8)
+        cv2.fillConvexPoly(m, cv2.convexHull(lm["outerLips"].astype(np.int32)), 1)
+        inn = np.zeros((H, W), np.uint8)
+        if "innerLips" in lm:
+            cv2.fillConvexPoly(inn, cv2.convexHull(lm["innerLips"].astype(np.int32)), 1)
+        return (cv2.erode(m, np.ones((5, 5), np.uint8)) > 0) & ~(cv2.dilate(inn, np.ones((5, 5), np.uint8)) > 0)
+    e_s, e_r = [], []
+    for i in range(0, n, 4):
+        if lms_s[i] is None or lms_r[i] is None or "outerLips" not in lms_s[i] or "outerLips" not in lms_r[i]:
+            continue
+        gr = cv2.cvtColor(res_f(i).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+        ms, mr = lip_mask(lms_s[i]), lip_mask(lms_r[i])
+        if ms.sum() > 50 and mr.sum() > 50:
+            e_s.append(float((grays[i] - cv2.GaussianBlur(grays[i], (0, 0), 1.0))[ms].std()))
+            e_r.append(float((gr - cv2.GaussianBlur(gr, (0, 0), 1.0))[mr].std()))
+    lip_gain = float(np.clip(np.median(e_s) / max(1e-3, np.median(e_r)), 1.0, 1.6)) if e_s else 1.0
+    outs, nm = [], []
+    disc_k = (2 * r_m + 1, 2 * r_m + 1)
+    for i in range(n):
+        src, rr = srcs[i].astype(np.float32), res_f(i)
+        mx, my = maps[i]
+        out = rr.copy()
+        if lms_s[i] is not None and lr[i] is not None and "nose" in lr[i] and "nose" in lms_s[i]:
+            # texture band: source high-pass with lips/nose and mole discs removed, warped onto the result
+            skin_s, ex_s = _skin_region(lms_s[i], (H, W), fw)
+            keep_s = np.ones((H, W), np.float32)
+            keep_s[ex_s] = 0
+            for t, tr in enumerate(tracks):
+                if i in tr:
+                    cv2.circle(keep_s, (int(round(tr[i][0])), int(round(tr[i][1]))), r_m, 0, -1)
+            keep_s = cv2.GaussianBlur(keep_s, (0, 0), 1.5)
+            hp_s = np.clip(src - cv2.GaussianBlur(src, (0, 0), sigma_tex), -12, 12) * keep_s[..., None]
+            hp_w = cv2.remap(hp_s, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            skin_r, ex_r = _skin_region(lr[i], (H, W), fw)
+            wt = cv2.GaussianBlur((skin_r | (cv2.dilate(skin_r.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0)
+                                   & ~ex_r).astype(np.float32), (0, 0), 0.03 * fw)
+            wt *= 1 - cv2.GaussianBlur(ex_r.astype(np.float32), (0, 0), 0.02 * fw)
+            hp_r = out - cv2.GaussianBlur(out, (0, 0), sigma_tex)
+            out = out + wt[..., None] * (hp_w - hp_r)
+        if lip_gain > 1.02 and lr[i] is not None and "outerLips" in lr[i]:
+            lm_ = cv2.GaussianBlur(lip_mask(lr[i]).astype(np.float32), (0, 0), 1.5)
+            out = out + (lip_gain - 1) * lm_[..., None] * (out - cv2.GaussianBlur(out, (0, 0), 1.0))
+        # moles: replace the < sigma_mole band in a small disc with the source mole, translated
+        lo_out = cv2.GaussianBlur(out, (0, 0), sigma_mole)
+        src_hp = src - cv2.GaussianBlur(src, (0, 0), sigma_mole)
+        placed = 0
+        for t, tr in enumerate(tracks):
+            if i not in tr or i not in pos[t]:
+                continue
+            ps, pr = tr[i], pos[t][i]
+            disc = np.zeros((H, W), np.float32)
+            cv2.circle(disc, (int(round(pr[0])), int(round(pr[1]))), r_m, 1.0, -1)
+            disc = cv2.GaussianBlur(disc, disc_k, r_m / 2.5)
+            # fade in/out at track ends so short tracks never pop
+            disc *= min(1.0, (i - min(tr) + 1) / 3.0, (max(tr) - i + 1) / 3.0)
+            M = np.float32([[1, 0, pr[0] - ps[0]], [0, 1, pr[1] - ps[1]]])
+            sh = cv2.warpAffine(src_hp, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            out = out + disc[..., None] * ((lo_out + sh) - out)
+            placed += 1
+        nm.append(placed)
+        outs.append(np.clip(out + 0.5, 0, 255).astype(np.uint8))
+    return outs, {"mole_tracks": len(tracks), "moles_per_frame": round(float(np.mean(nm)) if nm else 0, 2),
+                  "lip_gain": round(lip_gain, 3),
+                  "sigma_tex": sigma_tex, "sigma_mole": sigma_mole, "mole_radius": r_m}
+
+
 # ------------------------------------------------------------------ fal lip sync
 
 def _sha_file(p: Path) -> str:
@@ -370,6 +793,9 @@ def run_lipsync(video: Path, audio: Path, out: Path, key: str, model: str | None
             out.write_bytes(cp.read_bytes())
             _log(progress, 0.6, "lipsync", f"{m}: cached result")
             return out, m
+    import os
+    if os.environ.get("RECAST_NO_FAL"):
+        raise RuntimeError(f"lip-sync cache miss (key {key}) and RECAST_NO_FAL is set")
     vurl = fal_client.upload_file(str(video))
     aurl = fal_client.upload_file(str(audio))
     last = None
@@ -404,7 +830,13 @@ def _decode_rgb(path: Path, w: int, h: int) -> np.ndarray:
 
 def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: Path, lipsync: bool = True, *,
                    work_dir: Path | None = None, progress: Progress | None = None, model: str | None = None,
-                   pad: float = 0.4, crf: float | None = None, room: float = 0.0, qa_dir: Path | None = None) -> Path:
+                   pad: float = 0.4, crf: float | None = None, room: float | None = None, qa_dir: Path | None = None,
+                   detail: bool = True, face_source: Path | None = None, keyframe: float | None = None,
+                   keyframe_dir: Path | None = None):
+    """Returns `out`; with `keyframe` (seconds) it only composites around that frame and returns
+    {"before", "after", "t"} mouth-crop JPGs in keyframe_dir (no encode). `face_source` (default: video) is the
+    video whose face pixels are sent to lip sync: pass the pristine project source so preview and render share
+    the cached lip-sync result."""
     progress = progress or _noop
     video, new_audio, out = Path(video), Path(new_audio), Path(out)
     work = Path(work_dir) if work_dir else out.parent / f"{out.stem}_work"
@@ -434,9 +866,10 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     f1 = min(info["nb_frames"], int(np.ceil((cut_r + pad) * fps)))
     nF = f1 - f0
     _log(progress, 0.32, "face", f"tracking face in frames {f0}-{f1}")
-    frames = [(Y.copy(), U.copy(), V.copy()) for Y, U, V in iter_yuv(video, W, H, start_frame=f0, n_frames=nF)]
-    nF = len(frames)
-    rgbs = [yuv420_to_rgb(*fr) for fr in frames]
+    fsrc = Path(face_source) if face_source else video
+    face_frames = [(Y.copy(), U.copy(), V.copy()) for Y, U, V in iter_yuv(fsrc, W, H, start_frame=f0, n_frames=nF)]
+    nF = len(face_frames)
+    rgbs = [yuv420_to_rgb(*fr) for fr in face_frames]
     lms = [face_landmarks(r) for r in rgbs]
     ok = [l for l in lms if l is not None]
     if len(ok) < 0.8 * nF:
@@ -468,7 +901,10 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     p.stdin.close()
     if p.wait() != 0:
         raise RuntimeError("crop encode failed")
-    h.update(open(voc_win, "rb").read())
+    # key on deterministic inputs only (pristine crop pixels, the new line's file, the slot), never on separated
+    # audio samples, so preview and render (and re-renders) share one fal result
+    h.update(_sha_file(new_audio).encode())
+    h.update(f"{start:.3f}:{end:.3f}:{f0}:{nF}:{pad}".encode())
     key = h.hexdigest()[:16]
     _log(progress, 0.38, "lipsync", f"crop {cw}x{chh} at ({cx0},{cy0}), {nF} frames, face {fw:.0f}px")
     raw_mp4, used = run_lipsync(crop_mp4, voc_win, work / "lipsync_raw.mp4", key, model, progress)
@@ -479,41 +915,59 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
                   else np.arange(nF), 0, len(res) - 1)
 
     # ---- 5. composite lower face
-    _log(progress, 0.65, "composite", "compositing lower face (landmark hull, color + grain match)")
+    _log(progress, 0.65, "composite", "compositing lower face (landmark hull, color match, source detail)")
+    if keyframe is not None:  # preview: only the frames around the key frame
+        kf = int(np.clip(round(keyframe * fps) - f0, 0, nF - 1))
+        sel = list(range(max(0, kf - 12), min(nF, kf + 13)))
+    else:
+        sel = list(range(nF))
+    if fsrc == video:
+        frames = face_frames
+    elif keyframe is not None:
+        frames = {kf: next(iter_yuv(video, W, H, start_frame=f0 + kf, n_frames=1))}
+    else:
+        frames = [(Y.copy(), U.copy(), V.copy()) for Y, U, V in iter_yuv(video, W, H, start_frame=f0, n_frames=nF)]
     t_fr = (f0 + np.arange(nF) + 0.5) / fps
     ramp_t = 0.06
     a_t = (np.clip((t_fr - (cut_l - ramp_t)) / (2 * ramp_t), 0, 1) * np.clip(((cut_r + ramp_t) - t_fr) / (2 * ramp_t), 0, 1))
     a_t = 0.5 - 0.5 * np.cos(np.pi * a_t)
     rng = np.random.default_rng(7)
-    comp: list[tuple] = []
-    offs, stats = [], []
-    masks, lm_res = [], []
-    for i in range(nF):
+    comp: dict = {}
+    offs, stats = {}, []
+    masks, lm_res = {}, {}
+    for i in sel:
         src = rgbs[i][cy0:cy1, cx0:cx1]
         rr = res[idx[i]]
         lm_s = _shift(lms[i], cx0, cy0)
         lm_r = face_landmarks(rr)
-        lm_res.append(lm_r)
+        lm_res[i] = lm_r
         nose = (lm_s or lm_r or {}).get("nose")
         y_top = float(nose[:, 1].max()) - 0.02 * fw if nose is not None else 0.0
         A = lower_face_mask((chh, cw), [lm_s, lm_r], fw, y_top) * float(a_t[i])
-        masks.append(A)
+        masks[i] = A
         # color: per-channel median offset where the model should not have changed anything
         far = cv2.dilate((A > 0.003).astype(np.uint8), np.ones((int(0.25 * fw) | 1,) * 2, np.uint8)) == 0
         ring = (cv2.dilate((A > 0.003).astype(np.uint8), np.ones((int(0.6 * fw) | 1,) * 2, np.uint8)) > 0) & far
-        sel = ring if ring.sum() > 500 else far
-        d = np.median(src[sel].astype(np.float32) - rr[sel].astype(np.float32), axis=0) if sel.any() else np.zeros(3)
-        offs.append(d)
-    offs = np.array(offs)
-    k = 5
-    offs_s = np.array([offs[max(0, i - k // 2): i + k // 2 + 1].mean(0) for i in range(nF)])
-    for i in range(nF):
+        cs = ring if ring.sum() > 500 else far
+        offs[i] = np.median(src[cs].astype(np.float32) - rr[cs].astype(np.float32), axis=0) if cs.any() else np.zeros(3)
+    offs_s = {i: np.mean([offs[j] for j in range(i - 2, i + 3) if j in offs], 0) for i in sel}
+    restored, dstats = None, {}
+    if detail:
+        rl, dstats = restore_detail([rgbs[i][cy0:cy1, cx0:cx1] for i in sel], [res[idx[i]] for i in sel],
+                                    [_shift(lms[i], cx0, cy0) for i in sel], [lm_res[i] for i in sel], fw,
+                                    offsets=np.array([offs_s[i] for i in sel]), progress=progress)
+        restored = dict(zip(sel, rl))
+    for i in (sel if keyframe is None else [kf]):
         A = masks[i]
-        Y, U, V = frames[i]
         if A.max() <= 0.002:
-            comp.append(None)
             continue
         src = rgbs[i][cy0:cy1, cx0:cx1]
+        if restored is not None:  # source skin detail restored: its own grain came with it
+            rr = restored[i]
+            stats.append({"frame": f0 + i, "alpha_max": round(float(A.max()), 3),
+                          "offset": [round(float(x), 2) for x in offs_s[i]], "grain_added": 0.0})
+            comp[i] = _blend(frames[i], rr, A, cx0, cy0, cx1, cy1)
+            continue
         rr = np.clip(res[idx[i]].astype(np.float32) + offs_s[i][None, None, :], 0, 255)
         # grain: the model output is smoother than the camera; add the missing luma noise inside the mask
         # measured on SKIN only (lips/teeth are content, not noise), robust (MAD) high-pass statistic
@@ -535,30 +989,44 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
             rr = np.clip(rr + nz[..., None], 0, 255)
         stats.append({"frame": f0 + i, "alpha_max": round(float(A.max()), 3), "offset": [round(float(x), 2) for x in offs_s[i]],
                       "hp_std_src": round(s_src, 2), "hp_std_res": round(s_res, 2), "grain_added": round(add, 2)})
-        Yr, Ur, Vr = rgb_to_yuv420(rr.astype(np.uint8))
-        Ac = cv2.resize(A, (cw // 2, chh // 2), interpolation=cv2.INTER_AREA)
-        Yo, Uo, Vo = Y.copy(), U.copy(), V.copy()
-        ys, xs = slice(cy0, cy1), slice(cx0, cx1)
-        ys2, xs2 = slice(cy0 // 2, cy1 // 2), slice(cx0 // 2, cx1 // 2)
-        Yo[ys, xs] = np.clip(Y[ys, xs] + A * (Yr.astype(np.float32) - Y[ys, xs]) + 0.5, 0, 255).astype(np.uint8)
-        Uo[ys2, xs2] = np.clip(U[ys2, xs2] + Ac * (Ur.astype(np.float32) - U[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
-        Vo[ys2, xs2] = np.clip(V[ys2, xs2] + Ac * (Vr.astype(np.float32) - V[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
-        comp.append((Yo, Uo, Vo))
+        comp[i] = _blend(frames[i], rr, A, cx0, cy0, cx1, cy1)
+
+    if keyframe is not None:
+        kd = Path(keyframe_dir or work)
+        kd.mkdir(parents=True, exist_ok=True)
+        before = rgbs[kf]
+        after = yuv420_to_rgb(*comp[kf]) if kf in comp else yuv420_to_rgb(*frames[kf])
+        lm = lms[kf] or {"bbox": (cx0 + cw / 2 - fw / 2, cy0 + chh / 2 - fw / 2, fw, fw)}
+        bx, by, bw_, bh_ = lm["bbox"]
+        mx_, my_ = (lm["outerLips"].mean(0) if "outerLips" in lm else (bx + bw_ / 2, by + 0.75 * bh_))
+        hw, hh = int(0.75 * fw), int(0.55 * fw)
+        x0_, y0_ = int(np.clip(mx_ - hw, 0, W - 2 * hw)), int(np.clip(my_ - 0.8 * hh, 0, H - 2 * hh))
+        outp = {}
+        for name, im in (("before", before), ("after", after)):
+            z = cv2.resize(im[y0_:y0_ + 2 * hh, x0_:x0_ + 2 * hw], None, fx=2, fy=2, interpolation=cv2.INTER_LANCZOS4)
+            pth = kd / f"{name}.jpg"
+            cv2.imwrite(str(pth), cv2.cvtColor(z, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 93])
+            outp[name] = str(pth)
+        outp["t"] = round((f0 + kf + 0.5) / fps, 2)
+        _log(progress, 1.0, "preview", f"speech key frame at {outp['t']}s ({used})")
+        return outp
 
     # ---- 6. encode full video
     _log(progress, 0.75, "assemble", "encoding")
     wri = YuvWriter(out, info, audio_from=mix_wav, crf=crf, x264=x264_settings(video))
     for fi, (Y, U, V) in enumerate(iter_yuv(video, W, H)):
         j = fi - f0
-        if 0 <= j < nF and comp[j] is not None:
+        if j in comp:
             wri.write(*comp[j])
         else:
             wri.write(Y, U, V)
     wri.close()
 
     qa.update({"lipsync_model": used, "crop": [cx0, cy0, cx1, cy1], "frames": [f0, f0 + nF], "face_w": fw,
-               "result_frames": int(len(res)), "mean_color_offset": [round(float(x), 2) for x in offs.mean(0)],
+               "result_frames": int(len(res)),
+               "mean_color_offset": [round(float(x), 2) for x in np.mean(list(offs.values()), 0)],
                "grain_added_mean": round(float(np.mean([s["grain_added"] for s in stats])) if stats else 0, 2),
+               "detail": dstats,
                "secs": round(time.time() - t_start, 1)})
     qa["av_offset_ms"] = av_offset_ms(out, mix_wav, am)
     (work / "qa.json").write_text(json.dumps(qa, indent=1))
@@ -566,6 +1034,20 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
     export_qa(video, out, work, qa_dir or (work / "qa"), qa, rgbs, f0, [cx0, cy0, cx1, cy1], am)
     _log(progress, 1.0, "assemble", f"speech replaced + lip sync ({used}) -> {out}; A/V offset {qa['av_offset_ms']} ms")
     return out
+
+
+def _blend(frame, rr: np.ndarray, A: np.ndarray, cx0: int, cy0: int, cx1: int, cy1: int):
+    """Alpha-blend an RGB crop into a YUV420 frame (luma at full res, chroma with a 2x2-averaged alpha)."""
+    Y, U, V = frame
+    Yr, Ur, Vr = rgb_to_yuv420(np.clip(rr, 0, 255).astype(np.uint8))
+    Ac = cv2.resize(A, ((cx1 - cx0) // 2, (cy1 - cy0) // 2), interpolation=cv2.INTER_AREA)
+    Yo, Uo, Vo = Y.copy(), U.copy(), V.copy()
+    ys, xs = slice(cy0, cy1), slice(cx0, cx1)
+    ys2, xs2 = slice(cy0 // 2, cy1 // 2), slice(cx0 // 2, cx1 // 2)
+    Yo[ys, xs] = np.clip(Y[ys, xs] + A * (Yr.astype(np.float32) - Y[ys, xs]) + 0.5, 0, 255).astype(np.uint8)
+    Uo[ys2, xs2] = np.clip(U[ys2, xs2] + Ac * (Ur.astype(np.float32) - U[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
+    Vo[ys2, xs2] = np.clip(V[ys2, xs2] + Ac * (Vr.astype(np.float32) - V[ys2, xs2]) + 0.5, 0, 255).astype(np.uint8)
+    return Yo, Uo, Vo
 
 
 def _shift(lm: dict | None, dx: float, dy: float) -> dict | None:
@@ -627,10 +1109,14 @@ def main():
     ap.add_argument("--model", default=None, help=f"fal lip-sync endpoint (default tries {LIPSYNC_MODELS})")
     ap.add_argument("--work", type=Path, default=None)
     ap.add_argument("--qa-dir", type=Path, default=None)
-    ap.add_argument("--room", type=float, default=0.0, help="light reverb wet level for the new line (0=off)")
+    ap.add_argument("--room", type=float, default=None,
+                    help="room match wet level for the new line (default: auto from the original's word-end tails; 0=off)")
+    ap.add_argument("--no-detail", action="store_true", help="skip the source skin-detail restore")
+    ap.add_argument("--face-source", type=Path, default=None,
+                    help="pristine source for the lip-sync crop when --video is an already-edited render")
     a = ap.parse_args()
     replace_speech(a.video, a.start, a.end, a.audio, a.out, lipsync=not a.no_lipsync, work_dir=a.work,
-                   model=a.model, qa_dir=a.qa_dir, room=a.room)
+                   model=a.model, qa_dir=a.qa_dir, room=a.room, detail=not a.no_detail, face_source=a.face_source)
 
 
 if __name__ == "__main__":

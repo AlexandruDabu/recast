@@ -10,6 +10,7 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
 | `static_plate.py` | **static plate swap** (products/logos in a locked-off shot): clean plate, occlusion matting, compositor, QA |
 | `hero.py` | `make_hero_still` (fal image edit, n candidates, post-process, Claude vision judge, on-disk cache), `hero_from_image` (register an edited crop/full frame onto the shot) |
 | `speech.py` | `replace_speech`: demucs split, fitted/EQ/loudness-matched splice, fal lip sync, lower-face composite |
+| `ai_edit.py` | **AI video edit of a moving object** (stretch): cut segment, fal video-edit model with reference images (Kling O3 Pro, cached), temporal alignment, register/colour/grain, composite only inside the dilated SAM mask |
 | `api.py` | `render()` / `preview()` for the backend |
 
 ## How to run
@@ -27,6 +28,8 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
   --work projects/_engine/speech/work_sponsor --qa-dir projects/_engine/speech/sponsor_v2_qa   # --no-lipsync = audio only
 # 4. API end to end (what the backend does)
 .venv/bin/python projects/_engine/api_e2e/run.py
+# 5. AI video edit of the handheld bag (stretch; Kling result cached in projects/_engine/bag/work)
+./projects/_engine/bag/run_bag.sh
 ```
 
 ## api.py behaviour
@@ -87,15 +90,109 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
   change anything; grain is matched on skin only, excluding lips. Temporal ramps sit at the cut points; frame-to-
   frame change at the boundaries equals the source's (no pops).
 
+## Skin detail restore (lip-sync composite, round 2)
+The lip-sync model regenerates fine detail. Moles under the lower lip faded, lips looked airbrushed, and the
+high-pass correlation between source and sync output is only 0.04–0.49. `restore_detail()` in `speech.py`:
+- **Texture** (pores, stubble, grain): frequency separation, using the source band below σ=1.5. It is warped onto
+  the synced frame by a thin-plate spline through Vision landmark pairs (both sets temporally smoothed ±2 frames,
+  crop border pinned). It applies everywhere on the lower-face skin except a feathered lips/mouth-opening and nose
+  exclusion. Why σ=1.5: at σ=3 the source's expression folds (the smile line of an open mouth) ghosted onto a
+  closed synced mouth, and fine texture is random enough that 1–2px warp error is invisible. Pure DIS optical flow
+  was tried and failed where the jaw position differs (10–13px).
+- **Moles:** tracked explicitly in the source. Detection is DoG σ1–σ3 local minima < -6 on skin. Linking is in
+  face-normalised coordinates via a similarity from eyes/nose/contour, because the head moves ~200px in 5s.
+  Fragments are merged and gaps interpolated. Each mole is mapped into the synced frame with the jaw warp, snapped
+  to the model's own copy if one exists within 4px, smoothed over ±2 frames, then pasted with a wider band
+  (σ=4, 6px feathered disc), fading in/out over 3 frames at track ends. Sponsor line: 10 tracks, 3.1 moles/frame.
+- **Lips:** the fine band (σ=1) is boosted on the lips only, by the measured source/sync energy ratio (1.30 here,
+  clamped to [1, 1.6]).
+- **Grain synthesis** is skipped when the restore is on (the source's own grain comes back with the texture).
+- **Verified:** 3x mouth strips at both cut points plus start/middle/end
+  (`projects/_engine/speech/v3_cmp_a.png`, `v3_cmp_b.png`). Fine-band frame-to-frame change in the composited
+  area: source 3.25, v2 3.19, v3 3.17, so no shimmer is added. Output: `projects/_engine/speech/sponsor_v3.mp4`.
+
+## Speech audio: the "pop" and the voice tells (round 3)
+- **The pop was a click at the splice start.** TTS clips can begin mid-waveform: `af5dedfbf43` ("Kaufland",
+  used by `web/public/demo/selly-outro-aurum-voice.mp4` and sponsor_v3) has a first sample of 0.0486. It was
+  placed with no fade, giving a step at 28.708s (LPC-residual impulse 49.9x the local level, a 0.064 sample
+  step). The linear-phase EQ smeared it further. Fix: DC removal plus a raised-cosine fade (8 ms in, 12 ms out)
+  on the raw clip, then 3/20 ms fades after processing. After: 1.6x and 0.009 (af5); 7.8x to 1.1x (a258).
+- **The other flagged times (30.77, 30.85, 32.745) are the loudest syllables of the new line**
+  ("AURUM", "material"), +16.5 dB over its median level, over a pause in the original. They are not clicks:
+  the waveform is clean. The TTS has a wider level spread than the mic-compressed original (p95-p50 of 10 ms RMS:
+  12.1 dB after EQ vs 10.7 dB). Fix: `match_dynamics`, a gentle compressor (3 ms/80 ms) whose ratio is searched
+  so the spread matches (ratio 1.2 here). Those syllables drop to +14.1/+14.0/+12.5 dB, and LUFS matching is unchanged.
+- **Band limit:** the source master is low-passed at 15.87 kHz by its codec, while the TTS had content up to 22 kHz.
+  `source_cutoff()` measures it and the new line is low-passed there (8th-order Butterworth, zero phase).
+- **Room:** `room=None` (default) measures word-end tails (level 30-80 ms after each offset) on the original
+  vocals and on the new line. If the original rings >0.5 dB longer, it adds a synthetic-IR room (exponential
+  noise, RT60 from the decay slope, 4 ms pre-delay, 4.5 kHz darker) and searches the wet level that matches the
+  tails. The cloned voice already carries most of the room of Selly's own clone samples. Measured: AURUM line
+  -14.3 vs -13.4 dB, so wet 0.08 (RT60 0.34 s) brings it to -13.4. Kaufland line -13.9 vs -13.5, so no room.
+  `room=0` turns it off.
+- `RECAST_NO_FAL=1` makes a lip-sync cache miss raise instead of calling fal (offline re-renders).
+- Outputs in `projects/_engine/speech/`:
+  - `sponsor_v4.mp4`: Kaufland line `af5`, same inputs as v3.
+  - `outro_aurum_v4.mp4`: AURUM line `a258` on r530's desk-swapped video, room auto (wet 0.08).
+  - `outro_aurum_v4_dry.mp4`: the same with no room (A/B).
+  Both reuse the paid sync-3 results. r530's result was re-keyed from the old cache key after checking its crop is
+  the same box and frames (only re-encode noise, mean 0.8 levels).
+  Measure with `projects/_engine/speech/tools/pop_metrics.py label=file ...`: LPC-residual impulses, 10 ms RMS
+  p95-p50, and the HF band above the codec cutoff.
+
+## Speech preview + lip-sync cache
+- `replace_speech(..., keyframe=t, keyframe_dir=d)` composites only ±12 frames around t, skips the encode and
+  writes 2x lower-face `before.jpg`/`after.jpg`. `api.preview` returns these for `lipsync` items that have an
+  audio asset (cached work dir `<project>/engine_cache/speech_<hash>`).
+- `face_source`: the crop sent to lip sync always comes from the pristine project source (`render` passes it).
+  The lip-sync cache key uses only deterministic inputs (crop pixels, the new line's file hash, slot, frames),
+  so preview, render and re-renders share one fal result. The old key hashed separated vocals, and demucs'
+  random shift made them differ per run, which caused one wasted fal call. Demucs is now also seeded.
+
+## Edited images from the backend: isolate the real edit
+Backend image assets are the model re-rendering a frozen base crop (`_src_<planItemId>.jpg`, saved next to the
+asset). That frozen frame includes things that move in the real video (the host, and the chips bag behind and
+beside the clear Prăjitură box in the intro). Comparing hero vs my plate marked all of that as "changed". In
+intro r1 only the front-occluder classification kept frozen pixels off live video (that region was "front" in
+all 936 frames), which is fragile. `hero_from_image(base_image=...)` registers the base too and keeps
+model pixels only where hero ≠ base (blur 1.5, >14 levels, components ≥40px, closed and dilated, feathered).
+Intro relabel: the edit was isolated to the six logo areas; the rest stays live source. `api` finds the base
+automatically.
+
 ## Open issues / next
 - Hero small print is still the weakest point. Big text is clean; tiny print looks "rendered" at 3x zoom.
-- Lip sync softens tiny skin details (two small moles near the chin fade during the line). Fine at 1x; a
-  detail-restore pass (high-frequency transfer from source outside the lips) would fix it.
-- Untested: host *in front of* products (A clip ~0:24); light changes over a static product (no light change in G).
-- Speech preview key frames are not implemented (preview covers static only).
+- Untested: light changes over a static product (no light change in G or A).
 - Long new lines that exceed the slot by >15% get trimmed with a warning. The backend should regenerate shorter text.
 
 ## Verified end to end (api.render, 43s G clip, `projects/_engine/api_e2e/run.py`)
 Static AURUM swap (p1 + nested logos p2) + sponsor-thanks voice + sync-3 lip sync (p3) + planar item skipped (p4),
 in 342s. Output `projects/_engine/api_e2e/renders/r1/output.mp4`: h264 1920x1080 bt709 + AAC 192k.
 QA: flicker ratio 0.97, seam 0.14, A/V 0 ms.
+
+## Verified: intro desk set (A clip, 37s, `projects/_engine/intro_e2e/run.py`)
+Backend AURUM relabel (option 0 + its base crop `_src_p1.jpg`), static plate swap, in 79s with the plate and
+occlusion cached. Output `projects/_engine/intro_e2e/renders/r2/output.mp4`. Patch flicker 0.041 vs source 0.045,
+outside-patch change 0.32 levels. Hand and bag: the hand at 36.2-36.6s passes in front of the boxes and stays
+live; the handheld bag passing behind the clear Prăjitură box (35.2-35.8s) is live through the plastic. No frozen
+ghosts: in the dynamic strip x480-692, pixels differing >20 levels from the source are a constant 0.42% (just the
+new labels). Strips: `occ2_a.png`, `occ2_b.png`, `occ2_c.png` in that folder. The model also replaced the "120 g"
+weight on the slate box with AURUM (hero choice, not an engine artifact).
+
+## AI video edit of the handheld bag (stretch, `ai_edit.py`)
+- Model: `fal-ai/kling-video/o3/pro/video-to-video/edit` ($0.14/s), the top fal edit model that takes reference images. Refs:
+  a nano-banana edit of frame 705 (the bag with an AURUM logo) and the desk hero's AURUM wordmark. Segment 27.0-30.2s
+  (80 frames, the bag swings in, is held to camera, turns away).
+- **Kling retimes:** it labels 25 fps as 24 and drops frames (73 returned for 80). Resampling with `fps=25` drifts
+  by about 2 frames mid-clip (sharp bag over a motion-blurred source, a wrong pose at the end). `align_frames` matches
+  every source frame to a model frame on everything outside the object (Viterbi, monotonic). Frames the model did
+  not cover keep the source with a hard cut. Result: 1:1 map, one repeated frame, ECC 0.9995.
+- Isolation (model vs source difference) keeps 19% of the bag mask: the logo area. Kling's bag otherwise matches
+  the source, including motion blur.
+- **Verdict:** convincing while the bag is held up (28.0-29.6s). The gold AURUM logo is printed on the bag,
+  follows the folds and motion blur, and stays stable frame to frame. **Not invisible on the fast swings:** Kling
+  only swaps the logo where it is readable. On the blurred, rotating frames (682-684 entry, 746-747 exit) its own
+  output still has the white Deluxe script, and at 742-745 the gold letters are garbled by the blur. About 100 ms at
+  each end, at 1x. Selly knows this bag; he could catch the white flash. Fix ideas, not done: propagate the logo
+  patch from the nearest good frame by tracking it (with synthetic motion blur), or choose segments without fast
+  swings. Files: `projects/_engine/bag/bag_kling.mp4` (full clip), `bag_kling_sbs.mp4` (1x src|out),
+  `logo_strip.jpg`, `entry.jpg`, `exit2.jpg`.
