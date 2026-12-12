@@ -132,6 +132,23 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
   logos static; "Deci susțineți industria asta." 0.08-1.42; Lidl thank-you CTA 1.48-5.82). Frames and word times
   match the parents (cut verified by pixel diff ~1/255 and transcript offsets).
 
+## Natural single-take voice (round 7) — `app/voicetake.py`
+- `POST /api/projects/{id}/voice/take` {script: "<name>" of an existing <name>_script.json, preset: v3 | v2live |
+  minimax, voice?: "selly_v2", name?, speechStart?, speechEnd?, seeds?} -> one TTS request for the WHOLE window
+  script per seed (no per-sentence stitching), trimmed and placed at speechStart. Sentence times come from the
+  char alignment (or ElevenLabs forced alignment). Scribe word check. Ranked against his real 10 s: letter-level
+  word match, median-F0 gap (<= 1.5 st or rejected: no pitch shift), F0 std (flat = robotic), syllable-rate std,
+  mean pace. Writes assets/<id>.wav + .alignment.json + .takes.json (every seed) + <name>_script.json.
+- eleven_v3 IGNORES `speed` (same seed gives identical audio) and speaks the clone at ~0.8x his pace, so scripts
+  for one 8.6 s take must be <= ~44 syllables (`promo10s` = promo10 trimmed; `promo10h` = rewritten in his own
+  words by `his_words_script`). [excited] often pushes F0 +2-5 st: most rejections are "too high".
+- Clone v2 "Recast · @selly v2" (`projects/_voices/selly_v2.json`): his transcript lines ranked by Demucs vocal
+  vs residual level, 15/18 lines kept, 0.3 s gaps, -18 LUFS (77.6 s). v1 kept. v2 gave more usable takes.
+- `review()` -> web/public/demo/review/voice-1..3.mp3 + voices.json (dry take at -19.9 LUFS over his no_vocals
+  stem, nothing else). STS (`sts()`, eleven_multilingual_sts_v2) works on our plan; no endpoint yet (on hold).
+- MiniMax (fal voice-clone speech-02-hd + speech-2.8-hd, language_boost Romanian) is wired as preset "minimax"
+  but not run: fal is locked again ("Exhausted balance").
+
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers
   a long segment; splitting moments into appearances would make it cheaper.

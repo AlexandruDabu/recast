@@ -260,7 +260,7 @@ function VoiceBoard({ ratings, onRate }: { ratings: Ratings; onRate: (id: string
       fetch("/demo/review/voices.json", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((d) => {
-          const list = Array.isArray(d) ? d : d && (d.takes || d.voices || d.candidates);
+          const list = Array.isArray(d) ? d : d && (d.top || d.takes || d.voices || d.candidates);
           if (Array.isArray(list)) setVoices(list as Voice[]);
         })
         .catch(() => {});
@@ -281,22 +281,36 @@ function VoiceBoard({ ratings, onRate }: { ratings: Ratings; onRate: (id: string
           {voices.map((v, i) => {
             const id = `voice:${v.id ?? v.label ?? v.name ?? i + 1}`;
             const file = v.file ? (v.file.startsWith("/") ? v.file : `/demo/review/${v.file}`) : `/demo/review/voice-${i + 1}.mp3`;
-            const metrics = v.metrics && typeof v.metrics === "object" ? Object.entries(v.metrics).slice(0, 6) : [];
+            const known: [string, string][] = [["f0Hz", "pitch Hz"], ["gapSt", "pitch gap st"], ["f0StdSt", "melody st"], ["rateVsHis", "pace ×"], ["words", "words ok"]];
+            const metrics: [string, unknown][] =
+              v.metrics && typeof v.metrics === "object"
+                ? Object.entries(v.metrics).slice(0, 6)
+                : known.filter(([k]) => v[k] != null).map(([k, label]) => [label, v[k]]);
+            const lines = Array.isArray(v.lines) ? (v.lines as { text?: string; gloss?: string }[]) : null;
             return (
               <div key={id} className="space-y-2.5 rounded-sm border border-border bg-background/50 p-3">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-mono text-[13px] font-semibold">
-                    <span className="text-primary">#{i + 1}</span> {String(v.label ?? v.name ?? v.id ?? "take")}
+                    <span className="text-primary">#{i + 1}</span>{" "}
+                    {String(v.label ?? v.name ?? (typeof v.script === "string" && v.voice ? `${v.script === "promo10h" ? "his own words" : "ad script"} · ${String(v.voice).replace("Recast · ", "")}` : v.id ?? "take"))}
                   </span>
                   {v.model ? <span className="font-mono text-[10px] text-muted-foreground">{String(v.model)}</span> : null}
                 </div>
                 <audio src={file} controls preload="none" className="w-full" />
-                {asLines(v.script).map((l) => (
+                {lines
+                  ? lines.map((l, j) => (
+                      <p key={j} className="font-mono text-[11.5px]">
+                        {l.text}
+                        {l.gloss ? <span className="block text-[10.5px] text-muted-foreground">{l.gloss}</span> : null}
+                      </p>
+                    ))
+                  : null}
+                {!lines && asLines(v.script).map((l) => (
                   <p key={l} className="font-mono text-[11.5px]">
                     {l}
                   </p>
                 ))}
-                {asLines(v.en ?? v.gloss).map((l) => (
+                {!lines && asLines(v.en ?? v.gloss).map((l) => (
                   <p key={l} className="font-mono text-[11px] text-muted-foreground">
                     {l}
                   </p>

@@ -84,6 +84,7 @@ type Render = { id: string; projectId: string; version: number; status: Job["sta
 | GET | `/api/projects` | | `Project[]` |
 | GET | `/api/projects/{id}` | | `Project` |
 | POST | `/api/projects` | multipart `file` **or** JSON `{ url }` (cobalt / yt-dlp); optional `start` (s) | `{ project: Project, job: Job, maxSeconds, notice }` (analyze job started). **Clips are max 10 s**: the source is cut to [start, start+10] (first 10 s without `start`); `notice` says what was kept |
+| POST | `/api/projects/{id}/voice/take` | `{ script, preset: "v3"\|"v2live"\|"minimax", voice?, name?, speechStart?, speechEnd?, seeds? }` | `Job` → result `{ assetId, audio, script, qa, planItem, takes[], his }`: ONE take of a whole window script per seed, best by closeness to his delivery (§4.1 "full") |
 | POST | `/api/projects/{id}/voice/script` | `{ start, end, brief, rules?, name?, speechStart?, speechEnd?, script?, takes? }` | `Job` → result `{ assetId, audio, script, qa, planItem }` (window re-voice, §4.1 "full") |
 | POST | `/api/projects/{id}/analyze` | | `Job` (re-run analysis) |
 | GET | `/api/jobs/{jobId}` | | `Job` (poll every ~1s) |
@@ -159,6 +160,42 @@ For every enabled speech/cta item with a newLine the backend sets `replace` + `a
   hisRate, f0Hz, hisF0Hz, speed}], qa}` (start/end in source seconds, windowStart/End relative to the WAV).
   Engine: remove his vocals in the window (keep room tone / music), place the WAV at `start` with his room/echo,
   lip sync the faces in the window. The project also keeps `<name>_script.json` / `.txt` (script + plan item).
+  Optional `replace.lipsyncModel`: `"sync-3"` (DEFAULT for renders, $8/min, best) | `"sync-2"` ($3/min, e.g. for
+  previews: env `RECAST_PREVIEW_LIPSYNC_MODEL=sync-2`) | `"latentsync"` ($0.005/s, tests), or env
+  `RECAST_LIPSYNC_MODEL`. Pitch lift is OFF by default (formant shift sounded robotic). A window covering the whole clip gets 150/200 ms room-tone fades at the ends;
+  otherwise it is spliced back with 50 ms crossfades just inside `start`/`end`.
+
+### 4.2 ai-video (moving object repaint, engine `engine/ai_video.py`)
+Plan items whose `methods` include `"ai-video"` (a handheld product etc.) run after the static swaps and before speech.
+```ts
+type PlanItem = { ...;                 // §1 fields, plus:
+  confirmCost?: boolean;               // REQUIRED true before the engine spends fal money on this item
+  aiVideo?: {
+    start?: number; end?: number;      // seconds to repaint (default: the moment), trimmed to where the object is
+    prompt?: string;                   // full Kling prompt override (default: built from change + moment)
+    trackPrompt?: string;              // SAM 3 noun phrase (default: from the moment title, e.g. "chips bag")
+    refAssetIds?: string[];            // extra reference images (e.g. the back of the pack)
+    whiteThr?: number;                 // residue check tuning (default 0.25)
+  };
+};
+```
+- `asset.assetId` must be an IMAGE of the new product (upload or generated packshot). Linked ai-video moments
+  (`blue-chips-bag` + `blue-chips-logo`) are ONE repaint; the item with the asset leads.
+- Pipeline: SAM 3 mask track (the backend's `analysis/sam3_<prompt>*.json`, else fal SAM 3 on the window) →
+  nano-banana-pro in-shot references: front = biggest view repainted into the asset, back = most different view
+  ($0.15 each) → Kling O3 Pro v2v edit, chunks ≤ 10 s with 12-frame overlaps ($0.14/s of video sent) → frame
+  alignment, registration, colour, grain, residue fill, composite inside the dilated mask over the current video.
+- **Cost guard:** estimate = $0.14 × seconds the object is on screen (+ $0.30 references, + $0.005/16 frames SAM 3
+  if no track exists). Without `confirmCost: true` the item is skipped with
+  `needs cost confirmation (~$X)` in `skipped[].reason` (+ `skipped[].estimateUsd`) and in the log; nothing is
+  billed. A fully cached item (same source window, references and prompt) renders without confirmation ($0).
+- **Caches** (`projects/<id>/engine_cache/aivideo/`, or the parent's for a `clipOf` project, in parent frame
+  numbers): references by (frame, asset bytes, prompt); Kling chunks by (source, frames, reference bytes, prompt)
+  with a cover lookup (chunks rendered for any overlapping window are reused); an interrupted Kling request is
+  resumed, not re-bought.
+- `qa.notes` line: on-screen seconds, estimate, Kling cache hit (full/partial/none), chunks cached/rendered, $
+  spent this render, seams, registration ECC, frames filled from neighbours. Job log: `ai-video: kling: rendering
+  3m10s (~40%)` heartbeats every 20 s. Time: ~10-12 min per 10 s of new Kling video, ~2 min when cached.
 
 ## 5. Growth: Creator Scanner + Negotiator (backend `backend/app/growth/`, router included by main.py)
 

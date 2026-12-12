@@ -37,6 +37,23 @@ def _voicescript(job: jobs.Job, params: dict):
                              params.get("script"), params.get("takes"), params.get("speechStart"))
 
 
+def _voicetake(job: jobs.Job, params: dict):
+    from backend.app import voicetake
+    p = storage.load_project(job.project_id)
+    return voicetake.take(job, p, params["script"], params.get("preset") or "v3", params.get("name"),
+                          params.get("start"), params.get("end"), params.get("speechStart"), params.get("speechEnd"),
+                          int(params.get("seeds") or 6), int(params.get("maxSeeds") or 15), params.get("voice"),
+                          int(params.get("minOk") or 2))
+
+
+def _voicests(job: jobs.Job, params: dict):
+    from backend.app import voicetake
+    p = storage.load_project(job.project_id)
+    return voicetake.sts(job, p, Path(params["src"]), params["script"], params.get("name"), params.get("start"),
+                         params.get("end"), params.get("speechStart"), params.get("speechEnd"),
+                         params.get("removeNoise", True))
+
+
 def _preview(job: jobs.Job, params: dict):
     from backend.app import render
     return render.run_preview(job, params["plan"])
@@ -47,7 +64,8 @@ def _render(job: jobs.Job, params: dict):
     return render.run_render(job, params["plan"], params["renderId"])
 
 
-TASKS = {"analyze": _analyze, "asset": _asset, "preview": _preview, "render": _render, "voicescript": _voicescript}
+TASKS = {"analyze": _analyze, "asset": _asset, "preview": _preview, "render": _render, "voicescript": _voicescript,
+         "voicetake": _voicetake, "voicests": _voicests}
 
 
 def main():

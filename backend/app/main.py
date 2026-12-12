@@ -256,6 +256,27 @@ async def voice_script(pid: str, req: Request):
     return job.public()
 
 
+@app.post("/api/projects/{pid}/voice/take")
+async def voice_take(pid: str, req: Request):
+    """One TTS take of a whole window script (no per-sentence assembly), several seeds, ranked against his real
+    delivery -> Job (kind asset). Body: {script: "<name of an existing <name>_script.json>", preset: "v3"|"v2live",
+    name?, start?, end?, speechStart?, speechEnd?, seeds?, voice?: "<_voices key, e.g. selly_v2>"}."""
+    from .jobs import Job
+    from .voicetake import PRESETS
+    _project_or_404(pid)
+    body = await _json(req)
+    script = (body.get("script") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", script) or not (storage.project_dir(pid) / f"{script}_script.json").exists():
+        raise HTTPException(400, "script must name an existing <name>_script.json of this project")
+    if (body.get("preset") or "v3") not in PRESETS:
+        raise HTTPException(400, f"preset must be one of {sorted(PRESETS)}")
+    job = Job("asset", pid)
+    job.data["mode"] = "voicetake"
+    jobs.spawn(job, "voicetake", {k: body.get(k) for k in ("script", "preset", "name", "start", "end", "speechStart",
+                                                           "speechEnd", "seeds", "maxSeeds", "voice", "minOk")})
+    return job.public()
+
+
 @app.post("/api/projects/{pid}/assets/generate")
 async def generate_asset(pid: str, req: Request):
     from . import assets
