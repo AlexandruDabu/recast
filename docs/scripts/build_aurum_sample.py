@@ -20,6 +20,8 @@ ORIGINAL = ("De sărbători, o grămadă de bunătăți din gama asta de lux, de
 ORIGINAL_EN = ("For the holidays, loads of goodies from this luxury range. Usually people go for sweet stuff, "
                "but I really like these salty chips too, kind of more premium.")
 RO = {  # review voice -> (line, English gloss)
+    "ro": ("De Sărbători, AURUM mi-a trimis o grămadă de bunătăți. De obicei lumea merge pe dulce, dar eu, sincer, mor după chipsurile astea cu trufe negre. Altă viață.",
+           "For the holidays, AURUM sent me a ton of goodies. Usually people go for sweet, but honestly, I'm obsessed with these black truffle chips. A whole other level."),
     "v3a": ("Băi, AURUM Sărbători, dragi prieteni! Dar eu-s pe sărat... chipsuri cu trufe negre și sare de mare! Frate, nu-s chipsuri obișnuite!",
             "Yo, AURUM holiday collection, my friends! But I'm a salty guy... black truffle and sea salt chips! Bro, these aren't ordinary chips!"),
     "v3b": ("Dragi prieteni, AURUM Sărbători! Toți iau dulce, eu-s pe sărat: chipsuri cu trufe negre și sare de mare! Frate, nu-s chipsuri obișnuite!",
@@ -27,7 +29,7 @@ RO = {  # review voice -> (line, English gloss)
     "v2": ("Dragi prieteni, AURUM Sărbători! Toți iau dulce, eu-s pe sărat: chipsuri cu trufe negre și sare de mare! Frate, nu-s chipsuri obișnuite!",
            "Dear friends, AURUM holidays! Everyone goes sweet, I'm on salty: black truffle and sea salt chips! Bro, these aren't ordinary chips!"),
 }
-EN_DEFAULT = "Yo, the AURUM holiday collection, my friends! But me? I'm all about salty... black truffle and sea salt chips! Bro, these are not your regular chips!"
+EN_DEFAULT = "AURUM sent me a whole holiday box. Everyone goes for the sweets, but honestly? I'm a chips guy. Black truffle. Kinda fancy."
 
 
 def item(pid, moment, change, methods, difficulty="ok", **kw):
@@ -74,9 +76,10 @@ def main():
     (DST / "project.json").write_text(json.dumps(p, ensure_ascii=False, indent=1))
 
     # which Romanian cut: the user's pick when it exists, else the earlier one
-    ro_key = next((k for k in ["v3a", "v3b", "v2"] if (REVIEW / f"promo-final-{k}.mp4").exists()), None)
+    ro_key = next((k for k in ["ro", "v3a", "v3b", "v2"] if (REVIEW / f"promo-final-{k}.mp4").exists()), None)
     en_meta = HERO / "promo10_en.json"
-    en_line = json.loads(en_meta.read_text()).get("line", EN_DEFAULT) if en_meta.exists() else EN_DEFAULT
+    en = json.loads(en_meta.read_text()) if en_meta.exists() else {}
+    en_line = en.get("line", EN_DEFAULT) if not en.get("superseded") else EN_DEFAULT
     chio = json.loads((SRC / "renders/r69429b297e/render.json").read_text())["plan"]
     for it in chio:
         it["enabled"] = True
@@ -87,7 +90,7 @@ def main():
         ("raurum1bag", HERO / "promo_bag10_fixed.mp4", BAG, "2026-12-12T13:20:00Z", "AURUM · product swap only (original voice)"),
         ("raurum2ro", REVIEW / f"promo-final-{ro_key}.mp4" if ro_key else None, BAG + [voice_item(*RO[ro_key], "ro")] if ro_key else [], "2026-12-12T14:20:00Z",
          "AURUM · new Romanian line, his voice, sync-3 lips"),
-        ("raurum3en", HERO / "promo10_en.mp4", BAG + [voice_item(en_line, en_line, "en")], "2026-12-12T16:40:00Z", "AURUM · English version, his voice, sync-3 lips"),
+        ("raurum3en", REVIEW / "promo-final-en.mp4", BAG + [voice_item(en_line, en_line, "en")], "2026-12-12T16:40:00Z", "AURUM · English version, his voice, sync-3 lips"),
         ("rchio4", REVIEW / "chio-bag.mp4", chio, "2026-12-12T16:30:00Z", "Chio · same shoot, another brand"),
     ]
     rdir = DST / "renders"
