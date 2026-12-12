@@ -102,7 +102,12 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
             }
           })();
         }
-        if (done.length) setRender(done.at(-1)!);
+        if (done.length) {
+          const newest = done.at(-1)!;
+          setRender(newest);
+          // a version made live (not part of the prepared sample) opens straight away
+          if (!newest.sample) setView("ab");
+        }
         if (history.length > 1) setMessages(history);
         if (saved.length) setPlan((p) => (p.length ? p : saved));
       } catch {
@@ -373,9 +378,14 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
               onSelect={select}
             />
           )}
-          {renders.length > 0 && (
+          {(renders.length > 0 || renderJob?.kind === "render") && (
             <VersionsStrip
               renders={renders}
+              pending={
+                renderJob?.kind === "render" && renderJob.status !== "done"
+                  ? { version: (renders.at(-1)?.version ?? 0) + 1, job: renderJob }
+                  : null
+              }
               activeId={view === "ab" ? render?.id ?? null : null}
               leftId={compareLeft}
               onOpen={(r) => {

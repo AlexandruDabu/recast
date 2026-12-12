@@ -48,6 +48,7 @@ export type Render = {
   createdAt: string;
   title?: string; // optional display name (sample projects); else the first enabled edit
   jobId?: string; // while it renders
+  sample?: boolean; // part of a prepared sample (not made live)
   qa?: { flicker?: number; seam?: number; avSync?: number; notes?: string[] };
 };
 
