@@ -770,8 +770,11 @@ function HitRow({
             </span>
           </span>
         </span>
-        <span className="font-mono text-[11px] text-muted-foreground">
-          {h.country ?? "?"} · {h.language ?? "?"}
+        <span
+          className="font-mono text-[11px] uppercase text-muted-foreground"
+          title={h.country ? `country ${h.country}` : "country not public · matched by content language"}
+        >
+          {[h.country, h.language && `${h.language} lang`].filter(Boolean).join(" · ") || "—"}
         </span>
         <Metric v={h.followers} />
         <Metric v={h.avgViews} hint={h.platform === "instagram" && h.avgViews == null ? "Instagram hides views" : undefined} />

@@ -75,7 +75,7 @@ type Render = { id: string; projectId: string; version: number; status: Job["sta
 | GET | `/api/projects/{id}/assets` | | `Asset[]` |
 | POST | `/api/projects/{id}/preview` | `{ plan: PlanItem[] }` | `Job` → result `{ frames: [{ momentId, before, after }] }` (URLs) |
 | POST | `/api/projects/{id}/render` | `{ plan: PlanItem[] }` | `Job` → result `{ renderId }` |
-| GET | `/api/projects/{id}/renders` | | `Render[]` |
+| GET | `/api/projects/{id}/renders` | | `Render[]`, **oldest first** (web takes `.at(-1)` as latest) |
 | GET | `/files/{path}` | | static files from `projects/` |
 
 Errors: `{ error: string }` with proper status code. CORS open for `http://localhost:3000`.
@@ -258,3 +258,6 @@ type DiscoverResult = {
 
 Hand-off: "deep scan" = `POST /api/scan {urls:[hit.url], brief: query.product}`; "negotiate" = `/negotiator?scan=<scanId>`.
 Disk: `projects/_discover/<id>.json` (+ cache of channel/profile metrics in `projects/_discover/_cache/`).
+
+### Line fit (backend round 2)
+`PlanItem.fit?` and audio `Asset.fit?`: `{ ratio, durationSec, slotSec, rewrites, ok }`. ratio = spoken / slot. TTS speeds up to 1.2x; if still > slot x1.10 the Director rewrites the line shorter (max 2), shortest kept. `newLine` in the render plan is the line actually spoken. Also echoed in `qa.notes`.

@@ -89,6 +89,16 @@ export function EditPlan({
                 {p.newLine !== undefined && (
                   <EditableLine value={p.newLine} budget={m.end - m.start} onChange={(v) => onEdit(p.id, { newLine: v })} />
                 )}
+                {p.fit && (
+                  <p
+                    className={cn("font-mono text-[10.5px]", p.fit.ok ? "text-muted-foreground" : "text-destructive")}
+                    title="spoken length ÷ original slot, after TTS speed-up and Director rewrites"
+                  >
+                    <span className={p.fit.ok ? "text-primary" : ""}>{p.fit.ok ? "✓" : "!"}</span> fits {p.fit.durationSec.toFixed(2)}s in{" "}
+                    {p.fit.slotSec.toFixed(2)}s · x{p.fit.ratio.toFixed(2)}
+                    {p.fit.rewrites > 0 && ` · ${p.fit.rewrites} rewrite${p.fit.rewrites > 1 ? "s" : ""}`}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {p.methods.map((x) => (
                     <span key={x} className="label-mono rounded-[2px] bg-muted px-1.5 text-[9px] text-muted-foreground">

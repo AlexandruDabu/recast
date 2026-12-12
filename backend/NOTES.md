@@ -76,6 +76,11 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
   reacted clips, "Rider" at 10:13 cross-checked against the intro's "Lidl". Project `yt-NMRzdeCzjA0-3ed04f`
   (delete it if it clutters the library). Its SAM 3 track ran on the whole video, before the segment-only fix.
 - Growth/discover routers are included by main.py (guarded; a broken package only prints a warning).
+- E2E through the API like the UI (Director → generate → pick option → POST /render → poll → GET /renders):
+  selly-outro "make it AURUM instead of Lidl, keep Beach Please" → r530d356e19 (desk set + logos static swap, thank-you
+  line voice + lip sync, fit x0.95) in 10.5 min; selly-intro desk-set only → r1592e14943 (static) in 6.7 min.
+  `GET /renders` is oldest first (the web takes `.at(-1)` as latest).
+- Line fit tested: intro 1.8 s thank-you x1.26 → one rewrite → x1.01 (7 s); outro Untold CTA fits at x0.97 with no rewrite.
 
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers

@@ -146,7 +146,7 @@ def list_renders(pid: str) -> list[dict]:
             r = read_json(d / "render.json")
             if r:
                 out.append(r)
-    out.sort(key=lambda r: r.get("version", 0), reverse=True)
+    out.sort(key=lambda r: r.get("version", 0))  # oldest first: the web takes .at(-1) as the latest
     return out
 
 

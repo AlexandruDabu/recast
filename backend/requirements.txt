@@ -13,4 +13,5 @@ scenedetect
 pyobjc-framework-Vision
 pyobjc-framework-Quartz
 demucs
+apify-client>=3.6  # discover router (lazy, only with APIFY_TOKEN)
 # system: ffmpeg/ffprobe on PATH; yt-dlp via ~/.local/bin/uvx yt-dlp; cobalt on :9000 (optional)

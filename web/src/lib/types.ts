@@ -38,12 +38,16 @@ export type Pitch = {
   note?: string;
 };
 
+/** How a generated line fits its slot after TTS (and up to 2 Director rewrites). ratio = durationSec / slotSec */
+export type LineFit = { ratio: number; durationSec: number; slotSec: number; rewrites: number; ok: boolean };
+
 export type PlanItem = {
   id: string;
   momentId: string;
   change: string;
   original?: string;
   newLine?: string;
+  fit?: LineFit;
   asset?: { kind: "attach" | "generate"; label: string; assetId?: string };
   methods: Method[];
   difficulty: Difficulty;
