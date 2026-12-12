@@ -1,0 +1,16 @@
+# backend (FastAPI on :8000). Install: ~/.local/bin/uv pip install --python .venv/bin/python -r backend/requirements.txt
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+httpx
+pydantic>=2
+anthropic>=2.17
+fal-client
+opencv-contrib-python
+numpy
+scenedetect
+pyobjc-framework-Vision
+pyobjc-framework-Quartz
+demucs
+# system: ffmpeg/ffprobe on PATH; yt-dlp via ~/.local/bin/uvx yt-dlp; cobalt on :9000 (optional)

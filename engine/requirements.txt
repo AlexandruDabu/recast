@@ -1,0 +1,18 @@
+# engine/ (video engine) - Python 3.12, install into the repo .venv:
+#   ~/.local/bin/uv pip install --python .venv/bin/python -r engine/requirements.txt
+# also needs ffmpeg/ffprobe on PATH (tested with ffmpeg 9.1; aac_at encoder on macOS is used when present)
+numpy>=2.0
+scipy>=1.12
+opencv-contrib-python>=4.10   # SIFT, ECC, inpaint
+python-dotenv>=1.0            # keys from .env.local
+fal-client>=1.0               # hero stills (google/nano-banana-3/edit), lip sync (fal-ai/sync-lipsync/v3)
+httpx>=0.27
+anthropic>=2.0                # optional Claude vision judge for hero candidates
+# speech (engine/speech.py)
+soundfile>=0.12
+pyloudnorm>=0.1
+pedalboard>=0.9               # time_stretch, optional room reverb
+demucs>=4.0                   # vocal separation (downloads htdemucs weights on first use)
+torch>=2.2
+pyobjc-framework-Vision>=10   # Apple Vision face landmarks (macOS)
+pyobjc-framework-Quartz>=10

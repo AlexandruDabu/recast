@@ -68,7 +68,16 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
 
   const active = project.moments.filter((m) => t >= m.start && t <= m.end);
   const boxed = active.filter((m) => m.boxes?.length && !m.track?.length);
-  const tracked = active.filter((m) => m.track?.length);
+  // moments sharing one track (a product and its label) draw as ONE box
+  const tracked = Object.values(
+    active
+      .filter((m) => m.track?.length)
+      .reduce<Record<string, Moment[]>>((acc, m) => {
+        const k = m.track!.length + ":" + m.track![0].x.toFixed(3) + ":" + m.track![0].y.toFixed(3);
+        (acc[k] ??= []).push(m);
+        return acc;
+      }, {}),
+  ).map((group) => group.sort((a, b) => (a.lane === "product" ? -1 : b.lane === "product" ? 1 : 0)));
 
   return (
     <Frame
@@ -107,9 +116,18 @@ export const VideoStage = forwardRef<HTMLVideoElement, Props>(function VideoStag
           ))}
 
         {overlays &&
-          tracked.map((m) => {
+          tracked.map(([m, ...linked]) => {
             const b = boxAt(m.track!, t);
-            return b ? <TrackedBox key={m.id} moment={m} box={b} selected={selectedId === m.id} onSelect={onSelect} /> : null;
+            return b ? (
+              <TrackedBox
+                key={m.id}
+                moment={m}
+                linked={linked}
+                box={b}
+                selected={selectedId === m.id || linked.some((l) => l.id === selectedId)}
+                onSelect={onSelect}
+              />
+            ) : null;
           })}
 
         {/* HUD */}
@@ -241,11 +259,13 @@ function boxAt(track: TrackKey[], t: number): TrackKey | null {
 
 function TrackedBox({
   moment,
+  linked = [],
   box,
   selected,
   onSelect,
 }: {
   moment: Moment;
+  linked?: Moment[];
   box: TrackKey;
   selected: boolean;
   onSelect: (id: string) => void;
@@ -279,6 +299,11 @@ function TrackedBox({
       >
         <span className="size-1.5 animate-pulse-dot rounded-full bg-primary-foreground" />
         TRACK {lane.short} {moment.title}
+        {linked.map((l) => (
+          <span key={l.id} className="rounded-[2px] bg-primary-foreground/20 px-1">
+            +{LANES[l.lane].short}
+          </span>
+        ))}
       </span>
     </button>
   );
