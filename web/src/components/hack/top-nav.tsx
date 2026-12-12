@@ -6,11 +6,13 @@ import { Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 
-const NAV = [
+type NavItem = { href: string; label: string; key: string; match?: string; locked?: boolean };
+
+const NAV: NavItem[] = [
   { href: "/", label: "command", key: "00" },
   { href: "/studio/selly-outro", match: "/studio", label: "studio", key: "01" },
   { href: "/scanner", label: "scanner", key: "02" },
-  { href: "#", label: "negotiator", key: "03", locked: true },
+  { href: "/negotiator", label: "negotiator", key: "03" },
   { href: "/pitch", label: "pitch", key: "04" },
 ];
 

@@ -1,4 +1,5 @@
 import type { ChatMessage, PlanItem, Project } from "./types";
+import type { Deal, DealLimits, ScanReport } from "./growth";
 
 /**
  * Client for the FastAPI backend (docs/CONTRACT.md). Calls go through the
@@ -17,7 +18,7 @@ export class ApiError extends Error {
 
 export type Job = {
   id: string;
-  kind: "analyze" | "render" | "asset" | "preview";
+  kind: "analyze" | "render" | "asset" | "preview" | "scan";
   projectId: string;
   status: "queued" | "running" | "done" | "error";
   progress: number;
@@ -106,6 +107,21 @@ export const api = {
   preview: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/preview`, json({ plan })),
   render: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/render`, json({ plan })),
   renders: (id: string) => req<Render[]>(`/api/projects/${id}/renders`),
+
+  // growth: creator scanner + negotiator (CONTRACT §5)
+  scan: (urls: string[], brief: string, maxVideos = 6) =>
+    req<{ scanId: string; job: Job }>("/api/scan", { ...json({ urls, brief, maxVideos }), timeoutMs: 30_000 }),
+  scans: () => req<ScanReport[]>("/api/scan", { timeoutMs: 4000 }),
+  scanReport: (id: string) => req<ScanReport>(`/api/scan/${id}`, { timeoutMs: 8000 }),
+  scanRecast: (id: string, videoId: string) =>
+    req<{ project: Project; job: Job }>(`/api/scan/${id}/recast`, { ...json({ videoId }), timeoutMs: 300_000 }),
+  deals: () => req<Deal[]>("/api/deals", { timeoutMs: 4000 }),
+  deal: (id: string) => req<Deal>(`/api/deals/${id}`, { timeoutMs: 8000 }),
+  createDeal: (body: { scanId?: string | null; creator: string; brand: string; brief: string; limits: DealLimits }) =>
+    req<Deal>("/api/deals", { ...json(body), timeoutMs: 180_000 }),
+  dealReply: (id: string, text: string) => req<Deal>(`/api/deals/${id}/reply`, { ...json({ text }), timeoutMs: 180_000 }),
+  dealSimulate: (id: string, persona?: string) =>
+    req<Deal>(`/api/deals/${id}/simulate`, { ...json({ persona }), timeoutMs: 240_000 }),
 };
 
 /** Poll a job until done/error. Calls onUpdate on every tick. */

@@ -118,3 +118,82 @@ def replace_speech(video: Path, start: float, end: float, new_audio: Path, out: 
 `progress(fraction, stage, log_line)`.
 
 Asset generation of **audio** (voice clone/TTS) lives in backend; engine receives the finished audio file.
+
+## 5. Growth: Creator Scanner + Negotiator (backend `backend/app/growth/`, router included by main.py)
+
+The loop: **Scanner** finds a fitting creator → **Negotiator** closes a deal that includes Recast reuse rights → **Recast** re-sponsors that creator's existing videos.
+
+```ts
+type ScanVideo = {
+  id: string; url: string; title: string;
+  poster?: string;            // /files/... thumbnail
+  duration: number;           // seconds
+  postedAt?: string | null;   // ISO date if known
+  views?: number | null;      // only if the platform reported it, never guessed
+  sponsor?: string | null;    // brand promoted in this video, if any
+  summary: string;            // one line: what happens in it
+  fit: number;                // 0-100 for the brief
+};
+type ScanReport = {
+  id: string; createdAt: string;
+  handle: string;             // "@selly" or channel name
+  platform: "youtube" | "tiktok" | "instagram" | "mixed";
+  name?: string | null; followers?: number | null;   // only if fetched
+  brief: string;              // the brand brief as typed
+  score: number;              // 0-100 fit
+  verdict: string;            // one sentence
+  language: string;           // "ro"
+  audience: { label: string; value: number }[];      // ESTIMATED shares 0..1 (UI labels it est.)
+  style: string[];            // tone/format tags
+  flags: { ok: boolean; text: string; videoId?: string; t?: number }[];   // brand safety, with evidence
+  reasons: { text: string; videoId?: string; t?: number }[];
+  pastSponsors: string[];
+  videos: ScanVideo[];
+  recast: { videoId: string; why: string }[];        // sponsored videos worth re-sponsoring
+  rate?: { low: number; high: number; currency: string; basis: string } | null;  // basis states the assumption (e.g. median views × assumed CPM)
+};
+
+type Terms = {
+  fee: number; currency: string;
+  deliverables: string[];     // "1 YouTube integration (60-90s)", ...
+  usageMonths: number;        // paid usage / whitelisting window
+  recastReuse: boolean;       // brand may re-sponsor this content with Recast
+  royaltyPct: number;         // creator's share per recast reuse
+  exclusivityDays: number;
+};
+type DealLimits = {
+  currency: string; targetFee: number; maxFee: number;   // maxFee is a HARD cap enforced in code
+  deliverables: string[]; usageMonths: number;
+  recastReuse: boolean; maxRoyaltyPct: number;
+};
+type DealMessage = {
+  id: string; from: "agent" | "creator";
+  subject?: string; text: string;
+  terms?: Terms;              // offer carried by this message
+  note?: string;              // agent's private reasoning, shown in UI as "why"
+  simulated?: boolean;        // creator reply written by the simulator, not a human
+  at: string;
+};
+type Deal = {
+  id: string; createdAt: string;
+  scanId?: string | null; creator: string; brand: string; brief: string;
+  limits: DealLimits;
+  status: "open" | "agreed" | "walked";
+  terms: Terms;               // latest offer on the table
+  messages: DealMessage[];
+  license?: { creator: string; brand: string; terms: Terms; approvals: string[]; signedAt: string } | null;  // set when agreed
+};
+```
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| POST | `/api/scan` | `{urls: string[], brief: string, maxVideos?: number}` (profile/channel or video URLs) | `{scanId, job: Job}` · job stages: resolve, fetch, transcribe, watch, score · result `{scanId}` |
+| GET | `/api/scan` | | `ScanReport[]` (newest first) |
+| GET | `/api/scan/{scanId}` | | `ScanReport` |
+| POST | `/api/scan/{scanId}/recast` | `{videoId}` | `{project, job}`: creates a Recast project from that video and starts analyze |
+| POST | `/api/deals` | `{scanId?, creator, brand, brief, limits: DealLimits}` | `Deal` with the agent's first outreach email |
+| GET | `/api/deals` / `/api/deals/{id}` | | `Deal[]` / `Deal` |
+| POST | `/api/deals/{id}/reply` | `{text}` (the creator's reply, typed/pasted by the user) | `Deal` with the agent's answer appended |
+| POST | `/api/deals/{id}/simulate` | `{persona?: string}` | `Deal` + one simulated creator reply + the agent's answer |
+
+Rules: **no email is ever sent** (drafts only). Agent never offers above `maxFee` / `maxRoyaltyPct` (clamped in code). Disk: `projects/_scans/<scanId>/` (report.json, videos/, frames/), `projects/_deals/<dealId>.json`.
