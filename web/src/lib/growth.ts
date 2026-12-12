@@ -31,8 +31,14 @@ export type ScanReport = {
   pastSponsors: string[];
   videos: ScanVideo[];
   recast: { videoId: string; why: string }[];
-  rate?: { low: number; high: number; currency: string; basis: string } | null;
+  /** likely market rate: what the creator will probably ask per integration */
+  rate?: MoneyRange | null;
+  /** what the views are worth to the brand at a CPM (settled views only) */
+  value?: MoneyRange | null;
+  rateInputs?: { followers: number | null; medianViews: number | null; settledPosts: number; tier: string } | null;
 };
+
+export type MoneyRange = { low: number; high: number; currency: string; basis: string };
 
 export type Terms = {
   fee: number;

@@ -8,7 +8,7 @@ import { ArrowRight, AtSign, Clapperboard, Eye, Handshake, Loader2, Radar, Shiel
 import { Frame, SectionLabel } from "@/components/hack/frame";
 import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, pollJob, type Job } from "@/lib/api";
-import { compact, duration, SAMPLE_SCAN, type ScanReport, type ScanVideo } from "@/lib/growth";
+import { compact, duration, SAMPLE_SCAN, type MoneyRange, type ScanReport, type ScanVideo } from "@/lib/growth";
 import { cn } from "@/lib/utils";
 
 const STAGES = [
@@ -324,24 +324,27 @@ function ReportView({ r, sample }: { r: ScanReport; sample: boolean }) {
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Link
-              href={sample ? "/negotiator" : `/negotiator?scan=${r.id}`}
+              href={sample ? "/negotiator" : `/negotiator?creator=${encodeURIComponent(r.handle ?? r.name ?? "")}`}
               className="label-mono inline-flex items-center gap-2 rounded-sm bg-primary px-3 py-2 text-[10.5px] text-primary-foreground hover:brightness-110"
             >
               <Handshake className="size-3.5" /> negotiate a deal <ArrowRight className="size-3" />
             </Link>
-            {r.rate && (
-              <span
-                title={r.rate.basis}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-border px-3 py-2 font-mono text-[11px] text-muted-foreground"
-              >
-                est. rate{" "}
-                <span className="text-foreground">
-                  {new Intl.NumberFormat("en-US", { style: "currency", currency: r.rate.currency, maximumFractionDigits: 0 }).format(r.rate.low)}–
-                  {new Intl.NumberFormat("en-US", { style: "currency", currency: r.rate.currency, maximumFractionDigits: 0 }).format(r.rate.high)}
-                </span>
-              </span>
-            )}
+            {r.rate && <RangeChip label={r.value ? "likely ask" : "est. rate"} m={r.rate} />}
+            {r.value && <RangeChip label="worth to you" m={r.value} tone="text-primary" />}
           </div>
+          {r.rate && r.value && r.value.high < r.rate.low && (
+            <p className="font-mono text-[11px] text-muted-foreground">
+              › their ask is above what the views alone are worth: you&apos;d pay ~{fmtMoney(r.rate.low - r.value.high, r.rate.currency)}+ for reach and
+              name. The negotiator starts from the value and works up.
+            </p>
+          )}
+          {r.rateInputs && (
+            <p className="font-mono text-[10.5px] text-muted-foreground/70">
+              {r.rateInputs.followers != null ? `${compact(r.rateInputs.followers)} followers` : "followers n/a"} · median{" "}
+              {r.rateInputs.medianViews != null ? compact(r.rateInputs.medianViews) : "n/a"} views over {r.rateInputs.settledPosts} settled posts · tier{" "}
+              {r.rateInputs.tier}
+            </p>
+          )}
         </div>
       </div>
 
@@ -531,5 +534,19 @@ function RecastCandidates({ r, byId }: { r: ScanReport; byId: Map<string, ScanVi
         })}
       </div>
     </div>
+  );
+}
+
+const fmtMoney = (n: number, currency: string) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
+
+function RangeChip({ label, m, tone }: { label: string; m: MoneyRange; tone?: string }) {
+  return (
+    <span title={m.basis} className="inline-flex cursor-help items-center gap-1.5 rounded-sm border border-border px-3 py-2 font-mono text-[11px] text-muted-foreground">
+      {label}{" "}
+      <span className={tone ?? "text-foreground"}>
+        {fmtMoney(m.low, m.currency)}–{fmtMoney(m.high, m.currency)}
+      </span>
+    </span>
   );
 }
