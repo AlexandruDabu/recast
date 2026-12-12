@@ -16,6 +16,25 @@ const ICONS: Record<Lane, React.ComponentType<{ className?: string }>> = {
   cta: Megaphone,
 };
 
+/** Greedy interval packing: overlapping moments in one lane get stacked rows. */
+function pack<T extends { start: number; end: number }>(items: T[]) {
+  const rows: number[] = [];
+  const placed = [...items]
+    .sort((a, b) => a.start - b.start)
+    .map((m) => {
+      let r = rows.findIndex((end) => end <= m.start);
+      if (r === -1) {
+        r = rows.length;
+        rows.push(m.end);
+      } else rows[r] = m.end;
+      return { m, row: r };
+    });
+  return { placed, rows: Math.max(1, rows.length) };
+}
+
+const ROW = 26;
+const laneHeight = (rows: number) => 12 + rows * ROW;
+
 export function Timeline({
   project,
   time,
@@ -77,11 +96,14 @@ export function Timeline({
           const Icon = ICONS[lane];
           const meta = LANES[lane];
           const ms = project.moments.filter((m) => m.lane === lane);
+          const { placed, rows } = pack(ms);
+          const h = laneHeight(rows);
           return (
             <div key={lane} className="contents">
               <div
+                style={{ height: h }}
                 className={cn(
-                  "flex h-10 items-center gap-2 border-r border-border px-3",
+                  "flex items-center gap-2 border-r border-border px-3",
                   li < LANE_ORDER.length - 1 && "border-b border-b-hairline",
                 )}
               >
@@ -93,8 +115,9 @@ export function Timeline({
               </div>
               <div
                 ref={li === 0 ? trackRef : undefined}
+                style={{ height: h }}
                 className={cn(
-                  "relative h-10 cursor-pointer",
+                  "relative cursor-pointer",
                   li < LANE_ORDER.length - 1 && "border-b border-b-hairline",
                   !ms.length && "bg-stripes opacity-60",
                 )}
@@ -102,7 +125,7 @@ export function Timeline({
                   if (e.target === e.currentTarget) seekFromEvent(e.clientX);
                 }}
               >
-                {ms.map((m) => {
+                {placed.map(({ m, row }) => {
                   const selected = selectedId === m.id;
                   const live = time >= m.start && time <= m.end;
                   return (
@@ -112,11 +135,13 @@ export function Timeline({
                       onClick={() => onSelect(m.id)}
                       style={{
                         left: pct(m.start),
+                        top: 6 + row * ROW,
+                        height: ROW - 4,
                         width: `max(${pct(m.end - m.start)}, 6px)`,
                         boxShadow: selected ? `0 0 0 1px ${meta.hex}, 0 0 16px -4px ${meta.hex}` : undefined,
                       }}
                       className={cn(
-                        "absolute top-1.5 bottom-1.5 flex items-center gap-1.5 overflow-hidden rounded-[3px] border px-2 text-left transition-all",
+                        "absolute flex items-center gap-1.5 overflow-hidden rounded-[3px] border px-2 text-left transition-all",
                         meta.border,
                         meta.bg,
                         selected ? "z-10" : "hover:brightness-125",

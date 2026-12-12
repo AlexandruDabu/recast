@@ -36,7 +36,7 @@ type PlanItem = {
   change: string;         // human sentence: what changes
   original?: string;      // original spoken text (speech/cta)
   newLine?: string;       // new spoken text (speech/cta), same duration ±10%
-  asset?: { kind: "attach" | "generate"; label: string; assetId?: string };
+  asset?: { kind: "attach" | "generate"; label: string; assetId?: string };  // assetId = the option the user picked
   methods: Method[]; difficulty: Difficulty; enabled: boolean;
 };
 type ChatMessage = { id; role: "director" | "user"; text; at: string; log?: string[]; simulated?: boolean };
@@ -69,7 +69,7 @@ type Render = { id: string; projectId: string; version: number; status: Job["sta
 | GET | `/api/jobs/{jobId}` | | `Job` (poll every ~1s) |
 | POST | `/api/projects/{id}/director` | `{ message: string, assetIds?: string[], history?: ChatMessage[] }` | `{ reply: ChatMessage, plan: PlanItem[] }` |
 | POST | `/api/projects/{id}/assets` | multipart `file`, `label?`, `forMomentId?` | `Asset` |
-| POST | `/api/projects/{id}/assets/generate` | `{ planItemId, prompt? }` | `Job` → result `{ assetId }` |
+| POST | `/api/projects/{id}/assets/generate` | `{ planItemId, prompt?, plan? }` | `Job` → result `{ assetIds: string[] }` (3–4 options for images; 1 for audio). `{ assetId }` still accepted |
 | GET | `/api/projects/{id}/assets` | | `Asset[]` |
 | POST | `/api/projects/{id}/preview` | `{ plan: PlanItem[] }` | `Job` → result `{ frames: [{ momentId, before, after }] }` (URLs) |
 | POST | `/api/projects/{id}/render` | `{ plan: PlanItem[] }` | `Job` → result `{ renderId }` |

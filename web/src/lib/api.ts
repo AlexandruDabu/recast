@@ -100,8 +100,8 @@ export const api = {
     return req<Asset>(`/api/projects/${id}/assets`, { method: "POST", body: fd, timeoutMs: 120_000 });
   },
   assets: (id: string) => req<Asset[]>(`/api/projects/${id}/assets`),
-  generateAsset: (id: string, planItemId: string, prompt?: string) =>
-    req<Job>(`/api/projects/${id}/assets/generate`, json({ planItemId, prompt })),
+  generateAsset: (id: string, planItemId: string, plan?: PlanItem[], prompt?: string) =>
+    req<Job>(`/api/projects/${id}/assets/generate`, json({ planItemId, prompt, plan })),
 
   preview: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/preview`, json({ plan })),
   render: (id: string, plan: PlanItem[]) => req<Job>(`/api/projects/${id}/render`, json({ plan })),

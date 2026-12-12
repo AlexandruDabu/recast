@@ -20,6 +20,9 @@ import { EditPlan } from "./edit-plan";
 import { AssetsPanel } from "./assets-panel";
 import { ResultView } from "./result-view";
 import { AnalyzeConsole } from "./analyze-console";
+import { PreviewDialog, type PreviewFrame } from "./preview-dialog";
+import { VersionsStrip } from "./versions-strip";
+import { LicensePanel } from "./license-panel";
 
 type Tab = "director" | "plan" | "assets";
 type Mode = "connecting" | "live" | "demo";
@@ -48,6 +51,10 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
 
   const [renderJob, setRenderJob] = useState<Job | null>(null);
   const [render, setRender] = useState<Render | null>(null);
+  const [renders, setRenders] = useState<Render[]>([]);
+  const [compareLeft, setCompareLeft] = useState<string | null>(null); // null = original
+  const [previewFrames, setPreviewFrames] = useState<PreviewFrame[]>([]);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [view, setView] = useState<"source" | "ab">("source");
 
   // ── connect to backend, fall back to fixtures ───────────────────────────
@@ -61,9 +68,11 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         setMode("live");
         setMessages((m) => (m.length ? m : [greeting(live)]));
         setSelectedId((s) => s ?? live.moments[0]?.id ?? null);
-        const renders = await api.renders(id).catch(() => [] as Render[]);
-        const last = renders.filter((r) => r.status === "done" && r.output).at(-1);
-        if (!cancelled && last) setRender(last);
+        const rs = (await api.renders(id).catch(() => [] as Render[])).filter((r) => r.status === "done" && r.output);
+        if (!cancelled) {
+          setRenders(rs);
+          if (rs.length) setRender(rs.at(-1)!);
+        }
       } catch {
         if (!cancelled) setMode("demo");
       }
@@ -106,6 +115,29 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
     if (v.paused) void v.play();
     else v.pause();
   }, []);
+
+  // ── demo keyboard: space play · ←/→ frame (⇧ = 1s) · 1 source · 2 a/b ──
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, [contenteditable=true]") || e.metaKey || e.ctrlKey || e.altKey) return;
+      const fps = project?.fps ?? 25;
+      const v = videoRef.current;
+      if (e.code === "Space") {
+        e.preventDefault();
+        togglePlay();
+      } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && v) {
+        e.preventDefault();
+        v.pause();
+        const step = (e.shiftKey ? 1 : 1 / fps) * (e.key === "ArrowRight" ? 1 : -1);
+        seek(Math.min(project?.duration ?? 0, Math.max(0, v.currentTime + step)));
+      } else if (e.key === "1") setView("source");
+      else if (e.key === "2" && render?.output) setView("ab");
+      else if (e.key === "o") setOverlays((o) => !o);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [project, render, seek, togglePlay]);
 
   const select = useCallback(
     (mid: string) => {
@@ -166,8 +198,9 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         toast.error("Render failed", { description: done.error });
         return;
       }
-      const renders = await api.renders(id);
-      const r = renders.find((x) => x.id === done.result?.renderId) ?? renders.at(-1) ?? null;
+      const rs = (await api.renders(id)).filter((x) => x.status === "done" && x.output);
+      setRenders(rs);
+      const r = rs.find((x) => x.id === done.result?.renderId) ?? rs.at(-1) ?? null;
       setRender(r);
       setView("ab");
       toast.success(`Recast v${r?.version ?? "?"} ready`);
@@ -187,10 +220,12 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
       const job = await api.preview(id, plan);
       setRenderJob(job);
       const done = await pollJob(job.id, setRenderJob, 1000);
-      if (done.status === "error") toast.error("Preview failed", { description: done.error });
-      else toast.success("Key frames ready", { description: "Opening the before/after frames." });
-      const frames = (done.result?.frames as { before: string; after: string }[] | undefined) ?? [];
-      if (frames[0]) window.open(frames[0].after, "_blank");
+      if (done.status === "error") {
+        toast.error("Preview failed", { description: done.error });
+        return;
+      }
+      setPreviewFrames((done.result?.frames as PreviewFrame[] | undefined) ?? []);
+      setPreviewOpen(true);
     } catch (e) {
       toast.error("Preview failed", { description: (e as Error).message });
     } finally {
@@ -255,7 +290,14 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
           {analyzing && <AnalyzeConsole job={analyzeJob} title={project.title} />}
           <PromoCard project={project} />
           {view === "ab" && render?.output ? (
-            <ResultView before={project.video} after={render.output} fps={project.fps} version={render.version} qa={render.qa} />
+            <ResultView
+              before={renders.find((r) => r.id === compareLeft)?.output ?? project.video}
+              beforeLabel={compareLeft ? `v${renders.find((r) => r.id === compareLeft)?.version}` : "original"}
+              after={render.output}
+              fps={project.fps}
+              version={render.version}
+              qa={render.qa}
+            />
           ) : (
             <VideoStage
               ref={videoRef}
@@ -273,9 +315,24 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
               onSelect={select}
             />
           )}
+          {renders.length > 0 && (
+            <VersionsStrip
+              project={project}
+              renders={renders}
+              activeId={view === "ab" ? render?.id ?? null : null}
+              leftId={compareLeft}
+              onOpen={(r) => {
+                setRender(r);
+                setView("ab");
+              }}
+              onSource={() => setView("source")}
+              onCompareLeft={setCompareLeft}
+            />
+          )}
           <Timeline project={project} time={time} selectedId={selectedId} onSeek={seek} onSelect={select} />
           <MomentInspector project={project} selectedId={selectedId} onSelect={select} />
           <TranscriptStrip project={project} time={time} onSeek={seek} />
+          <LicensePanel project={project} />
         </div>
 
         <aside className="xl:sticky xl:top-16 xl:h-[calc(100vh-6.5rem)]">
@@ -304,7 +361,9 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
                   project={project}
                   plan={plan}
                   job={renderJob}
+                  live={mode === "live"}
                   onToggle={(pid, v) => setPlan((p) => p.map((x) => (x.id === pid ? { ...x, enabled: v } : x)))}
+                  onEdit={(pid, patch) => setPlan((p) => p.map((x) => (x.id === pid ? { ...x, ...patch } : x)))}
                   onFocus={select}
                   onPreview={preview}
                   onRecast={recast}
@@ -329,6 +388,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
           </div>
         </aside>
       </div>
+      <PreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} frames={previewFrames} project={project} onRecast={recast} />
     </div>
   );
 }

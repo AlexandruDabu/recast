@@ -47,7 +47,7 @@ export const LANES: Record<
   },
   text: {
     label: "on-screen text",
-    track: "on-screen",
+    track: "text",
     short: "TXT",
     text: "text-ember",
     bg: "bg-ember/15",

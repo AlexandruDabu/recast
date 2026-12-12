@@ -39,7 +39,7 @@ export type PlanItem = {
   change: string;
   original?: string;
   newLine?: string;
-  asset?: { kind: "attach" | "generate"; label: string };
+  asset?: { kind: "attach" | "generate"; label: string; assetId?: string };
   methods: Method[];
   difficulty: Difficulty;
   enabled: boolean;

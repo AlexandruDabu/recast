@@ -8,12 +8,14 @@ import { timecode } from "@/lib/lanes";
 /** Synced before/after wipe between the original and the recast render. */
 export function ResultView({
   before,
+  beforeLabel = "original",
   after,
   fps,
   version,
   qa,
 }: {
   before: string;
+  beforeLabel?: string;
   after: string;
   fps: number;
   version: number;
@@ -120,7 +122,7 @@ export function ResultView({
           </div>
         </div>
         <span className="label-mono pointer-events-none absolute top-3 left-3 rounded-sm bg-black/60 px-2 py-0.5 text-[10px] text-white/85 backdrop-blur">
-          original
+          {beforeLabel}
         </span>
         <span className="label-mono pointer-events-none absolute top-3 right-3 rounded-sm bg-primary px-2 py-0.5 text-[10px] text-primary-foreground">
           recast v{version}

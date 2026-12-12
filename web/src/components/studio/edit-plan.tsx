@@ -1,6 +1,7 @@
 "use client";
 
-import { Eye, Paperclip, Sparkles, Zap } from "lucide-react";
+import { Eye, Zap } from "lucide-react";
+import { AssetSlot, EditableLine } from "./plan-row-parts";
 import { Switch } from "@/components/ui/switch";
 import { DIFFICULTY, LANES, METHODS, shortTime } from "@/lib/lanes";
 import type { PlanItem, Project } from "@/lib/types";
@@ -11,7 +12,9 @@ export function EditPlan({
   project,
   plan,
   job,
+  live,
   onToggle,
+  onEdit,
   onFocus,
   onPreview,
   onRecast,
@@ -19,7 +22,9 @@ export function EditPlan({
   project: Project;
   plan: PlanItem[];
   job: Job | null;
+  live: boolean;
   onToggle: (id: string, v: boolean) => void;
+  onEdit: (id: string, patch: Partial<PlanItem>) => void;
   onFocus: (momentId: string) => void;
   onPreview: () => void;
   onRecast: () => void;
@@ -81,25 +86,24 @@ export function EditPlan({
                     {p.original}
                   </p>
                 )}
-                {p.newLine && <p className="font-mono text-[11px] text-cyan/90">→ {p.newLine}</p>}
+                {p.newLine !== undefined && (
+                  <EditableLine value={p.newLine} budget={m.end - m.start} onChange={(v) => onEdit(p.id, { newLine: v })} />
+                )}
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {p.methods.map((x) => (
                     <span key={x} className="label-mono rounded-[2px] bg-muted px-1.5 text-[9px] text-muted-foreground">
                       {METHODS[x]}
                     </span>
                   ))}
-                  {p.asset && (
-                    <span
-                      className={cn(
-                        "ml-auto flex items-center gap-1 font-mono text-[10.5px]",
-                        p.asset.kind === "generate" ? "text-violet" : "text-amber",
-                      )}
-                    >
-                      {p.asset.kind === "generate" ? <Sparkles className="size-3" /> : <Paperclip className="size-3" />}
-                      {p.asset.label}
-                    </span>
-                  )}
                 </div>
+                {p.asset && (
+                  <AssetSlot
+                    projectId={project.id}
+                    item={p}
+                    live={live}
+                    onPicked={(assetId) => onEdit(p.id, { asset: { ...p.asset!, assetId } })}
+                  />
+                )}
               </div>
             </div>
           );
