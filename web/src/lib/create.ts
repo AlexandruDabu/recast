@@ -1,7 +1,7 @@
 /** Step 05 · Create: generated short videos for an artist's song. Shapes mirror docs/CONTRACT.md §8. */
 import type { Job } from "@/lib/api";
 
-export type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast";
+export type Format = "skit" | "chaos-hook" | "caught-dancing" | "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast";
 
 export type Concept = {
   id: string;
@@ -51,9 +51,12 @@ export type Song = {
 };
 
 export const FORMATS: { key: Format; label: string; line: string; ready: boolean }[] = [
+  { key: "skit", label: "funny skit", line: "a mini-story where the song is the punchline", ready: true },
+  { key: "chaos-hook", label: "chaos hook → drop", line: "something goes wrong, freeze one frame before impact, the beat drops", ready: true },
+  { key: "caught-dancing", label: "caught dancing", line: "someone gets caught vibing to the chorus", ready: true },
   { key: "pov-lyric", label: "POV · lyric aesthetic", line: "AI clips cut on the beat, the lyrics as captions", ready: true },
   { key: "reaction", label: "reaction", line: "a creator reacts on camera, then the drop hits", ready: true },
-  { key: "singing-ugc", label: "singing UGC", line: "a creator in a car or bedroom mouths the hook", ready: true },
+  { key: "singing-ugc", label: "singing UGC", line: "a creator in a car or bedroom mouths the hook (blocked by the model's filter on commercial songs)", ready: false },
   { key: "mv-teaser", label: "music-video teaser", line: "visuals driven by the song itself", ready: false },
   { key: "recast", label: "recast a real creator", line: "their own video gets the song and the poster", ready: false },
 ];

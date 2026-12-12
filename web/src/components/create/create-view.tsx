@@ -173,7 +173,7 @@ function AddSong({ onDone }: { onDone: (s: Song) => void }) {
 function SongPanel({ id }: { id: string }) {
   const [song, setSong] = useState<Song | null>(null);
   const [job, setJob] = useState<Job | null>(null);
-  const [formats, setFormats] = useState<Format[]>(["pov-lyric", "reaction", "singing-ugc"]);
+  const [formats, setFormats] = useState<Format[]>(["skit", "chaos-hook", "caught-dancing", "reaction"]);
   const [thinking, setThinking] = useState(false);
   const [running, setRunning] = useState<Record<string, Job>>({});
   const audio = useRef<HTMLAudioElement>(null);
