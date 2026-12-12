@@ -198,7 +198,7 @@ async def upload_asset(pid: str, req: Request):
 @app.get("/api/projects/{pid}/assets")
 def get_assets(pid: str):
     _project_or_404(pid)
-    return [clean(a) for a in storage.load_assets(pid)]
+    return [clean(a) for a in storage.load_assets(pid) if not a.get("takeOf")]  # alternate voice takes stay internal
 
 
 @app.post("/api/projects/{pid}/assets/generate")

@@ -82,135 +82,186 @@ FIT_MAX = 1.10      # engine trims anything >15% over; we aim for <=10% over the
 FIT_MIN = 0.85
 FIT_TRIGGER = 1.05  # rewrite as soon as the line can't fit at the capped speed (don't lean on speed-up)
 FIT_REWRITES = 2
-TAKES = 3
-VOICE_V = 2         # generated audio from older delivery settings is regenerated at render time
+TAKES_WORDS = 5
+TAKES_SENTENCE = 3
+VOICE_V = 3         # generated audio from older pipelines is regenerated at render time
 
 
-def _sync_plan_line(pid: str, item_id: str, requested: str, final: str, fit: dict) -> None:
-    """Reflect the fitted line in plan.json (only if that item still asks for the same line)."""
+def _sync_plan_line(pid: str, item_id: str, requested: str, final: str, extra: dict) -> None:
+    """Reflect the voiced line (+ fit/replace) in plan.json if that item still asks for the same line."""
     plan = storage.load_list(pid, "plan.json")
     hit = False
     for it in plan:
         if it.get("id") == item_id and (it.get("newLine") or "").strip() in (requested, final):
-            it["newLine"], it["fit"], hit = final, fit, True
+            it["newLine"], hit = final, True
+            it.update(extra)
     if hit:
         storage.save_list(pid, "plan.json", plan)
 
 
-def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> dict:
-    """newLine -> cloned-voice audio that fits the moment's slot and sounds like him.
+def _semi(a: float | None, b: float | None) -> float | None:
+    return abs(voice.st(a) - voice.st(b)) if a and b else None
 
-    Speed stays within voice.SPEED_MIN..SPEED_MAX (±8%); a line that can't fit at the cap is rewritten shorter by
-    Claude (max FIT_REWRITES). Request stitching passes the real sentences before/after the slot. TAKES takes are
-    generated; we keep the one that fits and whose pitch median/range is closest to the creator's original line.
-    Settings, takes and the pick reason go on the asset and plan item as `fit`."""
+
+def _score(t: dict, joins: dict, orig: dict | None, words_mode: bool) -> float:
+    """Lower is better: pitch continuity at the joins + closeness to his original pitch (semitones)."""
+    parts = []
+    jb, ja = _semi(t.get("f0Start"), joins.get("beforeHz")), _semi(t.get("f0End"), joins.get("afterHz"))
+    if jb is not None:
+        parts.append(jb)
+    if ja is not None:
+        parts.append(0.5 * ja)
+    if orig and t.get("medSt") is not None:
+        parts.append(abs(t["medSt"] - orig["medSt"]) + (0 if words_mode else 0.5 * abs(t["rangeSt"] - orig["rangeSt"])))
+    return round(sum(parts), 2) if parts else 99.0
+
+
+def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> dict:
+    """newLine -> cloned-voice audio for exactly the span that changes (CONTRACT §4.1, PlanItem.replace).
+
+    words mode: only the changed words (e.g. the brand) are spoken, stitched to his words before/after, TAKES_WORDS
+    takes; sentence mode: the rewritten line (+ adjacent short sentences to reach real pauses), speed within ±8%,
+    Claude rewrites shorter if it can't fit, TAKES_SENTENCE takes. Takes are timestamp-trimmed WAVs; the pick is the
+    take that fits with the best pitch continuity at the joins and pitch closest to his original words."""
     import random
     from concurrent.futures import ThreadPoolExecutor as Pool
 
-    from . import director
+    from . import director, lines
     requested = (prompt or item.get("newLine") or "").strip()
     if not requested:
         raise JobFailed("plan item has no newLine to speak")
-    job.progress(0.05, "voice", "preparing creator voice")
+    rp = lines.plan(p, m, requested)
+    if rp is None:
+        raise JobFailed("newLine is identical to what he says: nothing to re-voice")
+    words_mode = rp["mode"] == "words"
+    job.progress(0.05, "voice", f"{rp['mode']} mode: '{rp['original'][:60]}' -> '{rp['text'][:60]}' "
+                                f"(span {rp['start']:.2f}-{rp['end']:.2f}s)")
     vid, vname, cloned = voice.ensure_voice(p, job.log)
-    slot = m["end"] - m["start"]
-    prev, nxt = voice.stitch_context(p, m)
-    ref = voice.reference_pitch(p, m)
-    if ref:
-        job.log(f"original line pitch: median {ref['f0Hz']:.0f} Hz, range {ref['rangeSt']:.1f} st ({ref['source']})")
-    aid = storage.new_id("a")
+    ref_audio = voice.reference_audio(p)
+    joins = {"beforeHz": voice.median_hz(ref_audio, rp["start"] - 0.25, rp["start"]),
+             "afterHz": voice.median_hz(ref_audio, rp["end"], rp["end"] + 0.25)}
+    orig = voice.reference_pitch(p, m, rp["speechStart"], rp["speechEnd"])
+    job.log(f"his pitch: {joins['beforeHz']} Hz before the span, {joins['afterHz']} Hz after, "
+            f"{orig and orig['f0Hz']} Hz on '{rp['original'][:40]}'")
     adir = _asset_dir(p["id"])
-    out = adir / f"{aid}.mp3"
-    text, rewrites = requested, 0
-    rounds = []
+    orig_len = rp["speechEnd"] - rp["speechStart"]
+    # words: the new words may use his pause after the brand; sentence: his speech length of the span
+    slot = (rp["end"] - 0.05 - rp["speechStart"]) if words_mode else orig_len
+    # ratio = new voice length / his original words (words mode) or / the slot (sentence mode)
+    line, text, rewrites = requested, rp["text"], 0
+    lang = voice.language_code(p, requested)
 
-    def one(k: int, speed: float, seed: int) -> dict:
-        f = adir / f"_{aid}_r{rewrites}_t{k}.mp3"
-        voice.tts(vid, text, f, language=voice.language_code(p, text), speed=speed, previous_text=prev,
-                  next_text=nxt, seed=seed)
-        d = media.probe_audio_duration(f)
-        ps = voice.pitch_stats(f)
-        return {"path": f, "take": k + 1, "seed": seed, "speed": round(speed, 3), "durationSec": round(d, 2),
-                "ratio": round(d / max(slot, 0.01), 3), "f0Hz": ps and ps["f0Hz"], "rangeSt": ps and ps["rangeSt"],
-                "pitchDist": voice.pitch_distance(ps, ref)}
+    def one(speed: float) -> dict:
+        tid = storage.new_id("a")
+        seed = random.randint(1, 2**31)
+        r = voice.tts_timed(vid, text, adir / f"{tid}.wav", language=lang, speed=speed, previous_text=rp["before"],
+                            next_text=rp["after"], seed=seed)
+        ps = voice.pitch_stats(r["path"]) or {}
+        t = {"id": tid, "path": r["path"], "seed": seed, "speed": round(speed, 3), "durationSec": r["durationSec"],
+             "voiceSec": r["voiceSec"], "ratio": round(r["voiceSec"] / max(orig_len if words_mode else slot, 0.01), 3),
+             **{k: ps.get(k) for k in ("f0Hz", "medSt", "rangeSt", "f0Start", "f0End")}}
+        t["score"] = _score(t, joins, orig, words_mode)
+        return t
 
     def rewrite(spoken: float) -> bool:
-        nonlocal text, rewrites
-        syl = director._syll(text)
-        max_syl = max(3, int(syl * slot / spoken * (0.95 - 0.05 * rewrites)))
-        job.progress(0.6 + 0.1 * rewrites, "fit", f"line can't fit at speed <= {voice.SPEED_MAX} "
-                     f"({spoken:.2f}s for {slot:.2f}s) -> rewrite to <= {max_syl} syllables")
+        nonlocal line, text, rewrites
+        syl_line = director._syll(line)
+        fixed = director._syll(rp.get("prefix", "") + " " + rp.get("suffix", ""))
+        budget = (director._syll(text)) * slot / spoken * (0.95 - 0.05 * rewrites) - fixed
+        max_syl = max(3, int(min(budget, syl_line - 1)))
+        job.progress(0.4 + 0.1 * rewrites, "fit", f"line can't fit at speed <= {voice.SPEED_MAX} ({spoken:.2f}s for "
+                     f"{slot:.2f}s) -> rewrite to <= {max_syl} syllables")
         try:
-            new = director.shorten_line(p, m, text, max_syl, spoken, slot)
+            new = director.shorten_line(p, m, line, max_syl, spoken, slot)
         except Exception as e:  # noqa: BLE001
             job.log(f"fit: rewrite failed ({type(e).__name__}: {str(e)[:120]})")
             return False
-        if not new or new == text:
+        if not new or new == line:
             return False
-        text, rewrites = new, rewrites + 1
+        line, rewrites = new, rewrites + 1
+        text = " ".join(x for x in (rp.get("prefix", ""), line, rp.get("suffix", "")) if x)
         job.log(f'fit #{rewrites}: "{new}"')
         return True
 
+    rounds, speed = [], 1.0
     while True:
-        job.progress(0.3 + 0.1 * rewrites, "tts", f"speaking {len(text)} chars with {vname} (probe at speed 1.0)")
-        probe = one(0, 1.0, random.randint(1, 2**31))
-        natural = probe["durationSec"]
-        best_case = natural / voice.SPEED_MAX
-        if best_case > slot * FIT_TRIGGER and rewrites < FIT_REWRITES and rewrite(best_case):
-            probe["path"].unlink(missing_ok=True)
+        if words_mode:
+            job.progress(0.3, "tts", f"{TAKES_WORDS} takes of '{text}' stitched to '...{rp['before'][-30:]}' / "
+                                     f"'{rp['after'][:30]}...'")
+            with Pool(TAKES_WORDS) as ex:
+                takes = list(ex.map(lambda _: one(1.0), range(TAKES_WORDS)))
+            if not any(t["voiceSec"] <= slot for t in takes) and not rounds:
+                rounds.append(takes)
+                speed = voice.SPEED_MAX
+                job.log(f"no take fits the {slot:.2f}s gap -> retry at speed {speed}")
+                with Pool(TAKES_WORDS) as ex:
+                    takes = list(ex.map(lambda _: one(speed), range(TAKES_WORDS)))
+            rounds.append(takes)
+            break
+        job.progress(0.3 + 0.1 * rewrites, "tts", f"probe at speed 1.0 ({len(text)} chars)")
+        probe = one(1.0)
+        natural = probe["voiceSec"]
+        if natural / voice.SPEED_MAX > slot * FIT_TRIGGER and rewrites < FIT_REWRITES and rewrite(natural / voice.SPEED_MAX):
+            rounds.append([probe])
             continue
         speed = 1.0 if abs(natural / slot - 1) <= 0.04 else max(voice.SPEED_MIN, min(voice.SPEED_MAX, natural / slot))
-        job.progress(0.75, "tts", f"{TAKES} takes at speed {speed:.2f} (natural {natural:.2f}s, slot {slot:.2f}s)")
-        seeds = [random.randint(1, 2**31) for _ in range(TAKES)]
-        if speed == 1.0:
-            takes = [probe] + list(Pool(TAKES).map(lambda k: one(k, 1.0, seeds[k]), range(1, TAKES)))
-        else:
-            probe["path"].unlink(missing_ok=True)
-            takes = list(Pool(TAKES).map(lambda k: one(k, speed, seeds[k]), range(TAKES)))
+        job.progress(0.7, "tts", f"{TAKES_SENTENCE} takes at speed {speed:.2f} (natural {natural:.2f}s, slot {slot:.2f}s)")
+        n = TAKES_SENTENCE - (1 if speed == 1.0 else 0)
+        with Pool(n) as ex:
+            takes = ([probe] if speed == 1.0 else []) + list(ex.map(lambda _: one(speed), range(n)))
+        if speed != 1.0:
+            rounds.append([probe])
         rounds.append(takes)
-        for t in takes:
-            job.log(f"take {t['take']}: {t['durationSec']:.2f}s (x{t['ratio']:.2f}), pitch {t['f0Hz']} Hz / "
-                    f"{t['rangeSt']} st, dist {t['pitchDist']}")
-        fitting = [t for t in takes if FIT_MIN <= t["ratio"] <= FIT_MAX]
-        if not fitting and min(t["ratio"] for t in takes) > FIT_MAX and rewrites < FIT_REWRITES \
-                and rewrite(min(t["durationSec"] for t in takes)):
+        if all(t["ratio"] > FIT_MAX for t in takes) and rewrites < FIT_REWRITES and \
+                rewrite(min(t["voiceSec"] for t in takes)):
             continue
         break
 
     takes = rounds[-1]
-    fitting = [t for t in takes if FIT_MIN <= t["ratio"] <= FIT_MAX]
-    if fitting:
-        pick = min(fitting, key=lambda t: (t["pitchDist"] if t["pitchDist"] is not None else 99, abs(t["ratio"] - 1)))
-        why = (f"take {pick['take']}/{len(takes)}: fits x{pick['ratio']:.2f}"
-               + (f"; pitch {pick['f0Hz']:.0f} Hz / range {pick['rangeSt']:.1f} st vs original {ref['f0Hz']:.0f} Hz / "
-                  f"{ref['rangeSt']:.1f} st (closest of {len(fitting)} fitting)" if ref and pick["f0Hz"] else ""))
-    else:
-        pick = min(takes, key=lambda t: abs(t["ratio"] - 1))
-        why = f"take {pick['take']}/{len(takes)}: none fit, closest duration x{pick['ratio']:.2f}"
-    pick["path"].replace(out)
-    for rs in rounds:
+    for t in takes:
+        job.log(f"take {takes.index(t) + 1}: {t['voiceSec']:.2f}s (x{t['ratio']:.2f}), f0 {t['f0Start']}->{t['f0End']} Hz "
+                f"(median {t['f0Hz']}), score {t['score']}")
+    fits = (lambda t: t["voiceSec"] <= slot) if words_mode else (lambda t: FIT_MIN <= t["ratio"] <= FIT_MAX)
+    ok_takes = [t for t in takes if fits(t)]
+    ranked = sorted(ok_takes, key=lambda t: (t["score"], abs(t["ratio"] - 1))) + \
+        sorted([t for t in takes if not fits(t)], key=lambda t: abs(t["ratio"] - 1))
+    pick = ranked[0]
+    k = takes.index(pick) + 1
+    jtxt = (f"joins {joins['beforeHz']}->{pick['f0Start']} Hz / {pick['f0End']}->{joins['afterHz']} Hz"
+            if joins["beforeHz"] or joins["afterHz"] else "no voiced join reference")
+    why = (f"take {k}/{len(takes)}: {pick['voiceSec']:.2f}s " + ("fits the gap" if fits(pick) else "NONE FIT, closest")
+           + f"; {jtxt}; pitch {pick['f0Hz']} Hz vs his {orig and orig['f0Hz']} Hz; score {pick['score']} "
+           f"(best of {len(ok_takes)} fitting)")
+    for rs in rounds[:-1]:
         for t in rs:
-            if t is not pick:
-                t["path"].unlink(missing_ok=True)
-    dur = pick["durationSec"]
-    ratio = pick["ratio"]
-    fit = {"v": VOICE_V, "ratio": ratio, "durationSec": dur, "slotSec": round(slot, 2), "rewrites": rewrites,
-           "ok": ratio <= FIT_MAX, "pick": why,
+            t["path"].unlink(missing_ok=True)
+    dur, ratio = pick["voiceSec"], pick["ratio"]
+    replace = {k2: rp[k2] for k2 in ("mode", "start", "end", "speechStart", "speechEnd", "original", "before", "after")}
+    replace.update(text=text, takes=[t["id"] for t in ranked], joins=joins)
+    fit = {"v": VOICE_V, "mode": rp["mode"], "ratio": ratio, "durationSec": round(dur, 2), "slotSec": round(slot, 2),
+           "rewrites": rewrites, "ok": fits(pick), "pick": why,
+           "span": {k2: rp[k2] for k2 in ("start", "end", "speechStart", "speechEnd")},
            "voice": {"model": voice.TTS_MODEL, **voice.VOICE_SETTINGS, "speed": pick["speed"],
-                     "stitching": {"previous": prev[-80:], "next": nxt[:80]}},
-           "original": ref, "takes": [{k: t[k] for k in ("take", "durationSec", "ratio", "f0Hz", "rangeSt", "pitchDist",
-                                                         "speed", "seed")} for t in takes]}
+                     "stitching": {"previous": rp["before"][-120:], "next": rp["after"][:120]}},
+           "original": orig, "takes": [{k2: t[k2] for k2 in ("id", "voiceSec", "ratio", "f0Hz", "f0Start", "f0End",
+                                                              "score", "speed", "seed")} for t in takes]}
     job.log(f"picked {why}")
-    a = {"id": aid, "projectId": p["id"], "kind": "audio", "source": "generated",
-         "url": storage.files_url(p["id"], f"assets/{out.name}"),
-         "label": f"{'Cloned' if cloned else 'Stock'} voice · {m['title']}", "forMomentId": m["id"],
-         "planItemId": item["id"], "text": text, "durationSec": dur, "targetSec": round(slot, 2),
-         "voice": vname, "fit": fit, "createdAt": storage.now_iso()}
-    if text != requested:
-        a["requestedText"] = requested
-    storage.add_asset(p["id"], a)
-    _sync_plan_line(p["id"], item["id"], requested, text, fit)
-    return {"assetIds": [aid], "assetId": aid, "newLine": text, "fit": fit}
+    label = f"{'Cloned' if cloned else 'Stock'} voice · {m['title']}"
+    for t in takes:
+        a = {"id": t["id"], "projectId": p["id"], "kind": "audio", "source": "generated",
+             "url": storage.files_url(p["id"], f"assets/{t['path'].name}"), "forMomentId": m["id"],
+             "planItemId": item["id"], "durationSec": t["durationSec"], "targetSec": round(slot, 2), "voice": vname,
+             "voiceSec": t["voiceSec"], "f0Hz": t["f0Hz"], "f0Start": t["f0Start"], "f0End": t["f0End"],
+             "createdAt": storage.now_iso()}
+        if t is pick:
+            a.update(label=label, text=line, spoken=text, fit=fit, replace=replace)
+            if line != requested:
+                a["requestedText"] = requested
+        else:
+            a.update(label=f"{label} (take {takes.index(t) + 1})", takeOf=pick["id"], spoken=text)
+        storage.add_asset(p["id"], a)
+    _sync_plan_line(p["id"], item["id"], requested, line, {"fit": fit, "replace": replace})
+    return {"assetIds": [pick["id"]], "assetId": pick["id"], "newLine": line, "fit": fit, "replace": replace}
 
 
 def _source_crop(p: dict, m: dict, out: Path) -> tuple[Path, dict]:

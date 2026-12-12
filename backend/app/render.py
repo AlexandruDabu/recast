@@ -63,9 +63,10 @@ def _audio_usable(a: dict | None, it: dict) -> bool:
 def _use_audio(it: dict, a: dict) -> None:
     it["asset"] = {"kind": "generate", "label": a["label"], "assetId": a["id"]}
     if a.get("source") == "generated" and a.get("text"):
-        it["newLine"] = a["text"]  # what is actually spoken (may be the fitted rewrite)
-    if a.get("fit"):
-        it["fit"] = a["fit"]
+        it["newLine"] = a["text"]  # what is actually heard (may be the fitted rewrite)
+    for k in ("fit", "replace"):
+        if a.get(k):
+            it[k] = a[k]
 
 
 def _ensure_voice_assets(job: Job, p: dict, plan: list[dict], frac0: float, frac1: float) -> None:
@@ -77,16 +78,17 @@ def _ensure_voice_assets(job: Job, p: dict, plan: list[dict], frac0: float, frac
         a = have.get((it.get("asset") or {}).get("assetId"))
         if not _audio_usable(a, it):
             a = next((x for x in reversed(list(have.values())) if x.get("planItemId") == it["id"]
-                      and _audio_usable(x, it)), None)
+                      and not x.get("takeOf") and _audio_usable(x, it)), None)
         if a is None:
             job.progress(frac0 + (frac1 - frac0) * k / max(1, len(todo)), "voice", f"voicing {it['momentId']}")
             res = assets_mod._gen_voice(job, p, it, moments[it["momentId"]], None)
             a = next(x for x in storage.load_assets(p["id"]) if x["id"] == res["assetId"])
         _use_audio(it, a)
         if it.get("fit"):
-            f = it["fit"]
-            job.log(f"line fit {it['id']}: {f['durationSec']:.2f}s in {f['slotSec']:.2f}s slot (x{f['ratio']:.2f}), "
-                    f"{f['rewrites']} rewrite(s)")
+            f, r = it["fit"], it.get("replace") or {}
+            job.log(f"voice {it['id']} ({f.get('mode', 'sentence')}): '{r.get('text', it['newLine'])[:60]}' "
+                    f"{f['durationSec']:.2f}s (x{f['ratio']:.2f} of {'his words' if f.get('mode') == 'words' else 'the slot'}), "
+                    f"{len(r.get('takes') or [])} take(s), {f['rewrites']} rewrite(s)")
 
 
 def _fit_notes(plan: list[dict]) -> list[str]:
@@ -95,15 +97,23 @@ def _fit_notes(plan: list[dict]) -> list[str]:
         f = it.get("fit") if it.get("enabled") else None
         if not f:
             continue
-        line = (f"line fit {it['id']}: {f['durationSec']:.2f}s in a {f['slotSec']:.2f}s slot (x{f['ratio']:.2f}, "
-                f"{f['rewrites']} rewrite(s)){'' if f.get('ok') else ' STILL LONG'}")
-        v = f.get("voice")
+        r = it.get("replace") or {}
+        v = f.get("voice") or {}
+        if r:
+            line = (f"voice {it['id']} ({r['mode']} mode): '{r['original'][:60]}' -> '{r['text'][:80]}' at "
+                    f"{r['speechStart']:.2f}s, span {r['start']:.2f}-{r['end']:.2f}s; stitched to "
+                    f"'...{r['before'][-40:]}' / '{r['after'][:40]}...'")
+        else:
+            line = f"voice {it['id']}: {f['durationSec']:.2f}s in a {f['slotSec']:.2f}s slot (x{f['ratio']:.2f})"
+        if f.get("rewrites"):
+            line += f"; {f['rewrites']} rewrite(s) to fit"
         if v:
-            line += (f"; voice {v['model']} stability {v['stability']} similarity {v['similarity_boost']} style "
-                     f"{v['style']} speaker boost {'on' if v['use_speaker_boost'] else 'off'}, speed {v['speed']:.2f}, "
-                     f"stitched to the sentences before/after")
+            line += (f"; {v['model']} stability {v['stability']} similarity {v['similarity_boost']} style {v['style']}"
+                     f" speaker boost {'on' if v['use_speaker_boost'] else 'off'}, speed {v['speed']:.2f}")
         if f.get("pick"):
-            line += f"; picked {f['pick']}"
+            line += f"; backend ranking: {f['pick']}" + ("; the engine re-picks by pitch at the joins" if r.get("mode") == "words" else "")
+        if not f.get("ok", True):
+            line += " (STILL LONG)"
         out.append(line)
     return out
 

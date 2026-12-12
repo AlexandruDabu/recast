@@ -40,16 +40,22 @@ A job whose worker died is reported as `error` on the next GET. The Director cal
 - `app/voice.py` ElevenLabs instant voice clone from Demucs-cleaned speech of all projects of the same creator
   (~79 s for @selly), cached in `projects/<id>/voice.json` + `projects/_voices/<creator>.json` (no duplicates);
   stock voice fallback when `can_use_instant_voice_cloning` is false.
-- **Voice delivery + line fit** (`assets._gen_voice`, used by generate and by render). Sped-up clones sound
-  synthetic, so: speed capped to 0.92–1.08; a probe at speed 1.0 measures the natural duration and if the line can't
-  fit at 1.08 (> slot ×1.05) `director.shorten_line` (Opus) rewrites it shorter first (max 2 rewrites). Settings:
-  `eleven_multilingual_v2` (v3 has no request stitching), stability 0.4, similarity 0.9, style 0.2, speaker boost;
-  `previous_text`/`next_text` = the transcript sentence(s) right before / after the slot. 3 takes (random seeds) →
-  keep the one that fits (x0.85–1.10) and whose pitch median + range (numpy YIN, `voice.pitch_stats`) is closest to
-  the creator's original line (Demucs vocals from the clone step; cached in `analysis/pitch_<moment>.json`).
-  `fit: {v:2, ratio, durationSec, slotSec, rewrites, ok, pick, voice{model, settings, speed, stitching}, original,
-  takes[]}` goes on the audio asset, the plan item (render plan + plan.json; `newLine` = what is spoken) and a
-  `line fit …` line in `qa.notes`. Audio from older settings (no `fit.v` 2) is regenerated at render time.
+- **Voice: what gets re-voiced** (`lines.plan` + `assets._gen_voice`, used by generate and by render). Sets
+  `PlanItem.replace` (CONTRACT §1 + §4.1) and `fit`:
+  - **words** mode when original and newLine differ in one short span (≤4 words → ≤5, ≥60% unchanged): word diff
+    on transcript.json timings; span = inter-word gaps around the changed words (selly-outro: "Rider" → "AURUM",
+    span 30.16–30.88, onset 30.22). TTS says only the new words with request stitching (`previous_text` = previous
+    sentence + this sentence up to the span, `next_text` = the rest + next sentence), 5 takes.
+  - **sentence** mode otherwise: span from a real pause (≥150 ms) before to one after, extending over one adjacent
+    short sentence (≤3 s, re-voiced verbatim) per side; onset ≥100 ms after his previous word. Speed within ±8%;
+    Claude rewrites shorter (max 2) if it can't fit at 1.08; 3 takes. The Director now sees `said_before/after`
+    per line and is told to keep untouched words identical (→ words mode) or connect grammatically.
+  - Takes: `/with-timestamps` TTS, trimmed (alignment + energy) to 30 ms lead / 60 ms tail, WAV mono 44.1 kHz.
+    Score = pitch continuity at the joins (his median f0 250 ms before/after the span vs the take's first/last
+    third) + closeness to his original words' pitch; the pick must fit the gap. Takes are assets with `takeOf`
+    (hidden from `GET /assets`), ranked in `replace.takes`; settings: `eleven_multilingual_v2` stability 0.4,
+    similarity 0.9, style 0.2, speaker boost. Mode, span, context, takes and pick go in `fit` and `qa.notes`.
+  - Older audio (no `fit.v` 3) is regenerated at render time.
 - **fal balance**: `health.fal_locked()` is a zero-cost probe (sync call with an empty body: 403 "Exhausted balance"
   when locked, 422 otherwise); `/api/health` shows `services.fal=false` with the reason. Image generation checks it
   first; preview/render watch the engine's log lines and on the first "Exhausted balance" mark job + render as

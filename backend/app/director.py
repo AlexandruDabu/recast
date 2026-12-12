@@ -50,9 +50,12 @@ RULES
    spoken sponsor lines <-> sponsor CTA) unless the user excludes some.
 3. Spoken rewrites (speech/cta moments): newLine replaces the WHOLE moment's speech (the 'text' shown for that moment).
    Write it in the creator's language and tone (casual, his catch-phrases, same person/addressing), unless the user
-   asks for another language. It MUST be speakable in the same duration: match the original syllable count within
-   ±10% (targets are given per moment). Keep untouched words identical where possible (only swap what must change),
-   so the edit is minimal. Use the correct sponsor name even if ASR mis-heard it.
+   asks for another language. It MUST be speakable in the same duration at his own pace: match the original
+   syllable count within ±10% (targets are given per moment). Keep untouched words identical (only swap what must
+   change, e.g. just the brand name): a minimal edit is re-voiced word-for-word and is invisible. When the line
+   really changes, it must connect with what he says right before and after (said_before / said_after): grammar,
+   tone, connectors ("Așa că", "Și"), no repeated words across the join. Use the correct sponsor name even if ASR
+   mis-heard it.
 4. Methods/difficulty per moment come from the Promo Map; copy them unless the request changes the approach
    (e.g. 'voice only' -> drop lipsync). Handheld/deforming product swaps are risky: include them but set
    enabled=false and say why in the reply. Everything else enabled=true.
@@ -99,6 +102,8 @@ def _context(p: dict, plan: list, assets: list, history: list, attached: list[st
             dur = m["end"] - m["start"]
             syl = _syll(txt)
             row["text"] = txt
+            from .voice import stitch_context
+            row["said_before"], row["said_after"] = stitch_context(p, m)
             row["target"] = f"{dur:.2f}s, {syl} syllables ({syl / max(dur, 0.1):.1f} syl/s) -> newLine {int(syl * 0.9)}-{int(syl * 1.1)} syllables"
         out.append(json.dumps(row, ensure_ascii=False))
     out += ["", "FULL TRANSCRIPT (for tone/context):"]

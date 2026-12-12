@@ -150,6 +150,67 @@ def tts(voice_id: str, text: str, out: Path, *, language: str = "", speed: float
     return out
 
 
+def tts_timed(voice_id: str, text: str, out_wav: Path, *, language: str = "", speed: float = 1.0,
+              previous_text: str = "", next_text: str = "", seed: int | None = None,
+              lead: float = 0.03, tail: float = 0.06) -> dict:
+    """TTS via /with-timestamps; trims the audio to the spoken characters (lead/tail pads) and writes mono WAV.
+    -> {path, durationSec, voiceSec, rawSec}"""
+    import base64
+
+    import numpy as np
+    import soundfile as sf
+    body = {"text": text, "model_id": TTS_MODEL,
+            "voice_settings": {**VOICE_SETTINGS, "speed": round(max(SPEED_MIN, min(SPEED_MAX, speed)), 3)}}
+    if language:
+        body["language_code"] = language
+    if previous_text:
+        body["previous_text"] = previous_text[-400:]
+    if next_text:
+        body["next_text"] = next_text[:400]
+    if seed is not None:
+        body["seed"] = int(seed)
+    url = f"{API}/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128"
+    r = httpx.post(url, headers=_h(), json=body, timeout=120)
+    if r.status_code >= 400 and "language_code" in body:
+        body.pop("language_code")
+        r = httpx.post(url, headers=_h(), json=body, timeout=120)
+    if r.status_code >= 400:
+        raise RuntimeError(f"TTS HTTP {r.status_code}: {r.text[:200]}")
+    d = r.json()
+    mp3 = out_wav.with_suffix(".src.mp3")
+    mp3.write_bytes(base64.b64decode(d["audio_base64"]))
+    sr = 44100
+    raw = subprocess.run([FFMPEG, "-v", "error", "-i", str(mp3), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True, timeout=60).stdout
+    mp3.unlink(missing_ok=True)
+    x = np.frombuffer(raw, np.float32).copy()
+    al = d.get("alignment") or d.get("normalized_alignment") or {}
+    chars = al.get("characters") or []
+    cs, ce = al.get("character_start_times_seconds") or [], al.get("character_end_times_seconds") or []
+    spoken = [i for i, c in enumerate(chars) if c.strip() and c not in ".,!?;:\"'"]
+    a = cs[spoken[0]] if spoken else 0.0
+    b = ce[spoken[-1]] if spoken else len(x) / sr
+    # alignment edges are loose (unstitched clips report the silence too): refine with the energy envelope
+    w0, w1 = max(0, int((a - 0.15) * sr)), min(len(x), int((b + 0.25) * sr))
+    hop = int(0.005 * sr)
+    seg = x[w0:w1]
+    if len(seg) > 4 * hop:
+        env = np.array([np.sqrt(np.mean(seg[i:i + 2 * hop] ** 2)) + 1e-9 for i in range(0, len(seg) - 2 * hop, hop)])
+        db = 20 * np.log10(env)
+        on = np.where(db > db.max() - 40)[0]
+        a, b = (w0 + on[0] * hop) / sr, (w0 + on[-1] * hop + 2 * hop) / sr
+    i0, i1 = max(0, int((a - lead) * sr)), min(len(x), int((b + tail) * sr))
+    y = x[i0:i1] - float(x[i0:i1].mean()) if i1 > i0 else x
+    nf_in, nf_out = min(len(y) // 4, int(0.005 * sr)), min(len(y) // 4, int(0.012 * sr))
+    if nf_in:
+        y[:nf_in] *= np.linspace(0, 1, nf_in, dtype=np.float32)
+    if nf_out:
+        y[-nf_out:] *= np.linspace(1, 0, nf_out, dtype=np.float32)
+    sf.write(out_wav, y.astype(np.float32), sr, subtype="PCM_16")
+    return {"path": out_wav, "durationSec": round(len(y) / sr, 3), "voiceSec": round(float(b - a), 3),
+            "rawSec": round(len(x) / sr, 3)}
+
+
 def speak_fitted(voice_id: str, text: str, target: float, out: Path, log, **kw) -> tuple[Path, float]:
     """TTS, then one speed-corrected retry (within SPEED_MIN..SPEED_MAX) if the duration misses by >4%."""
     tts(voice_id, text, out, **kw)
@@ -187,19 +248,19 @@ def _pcm(path: Path, t0: float | None = None, t1: float | None = None, sr: int =
     return np.frombuffer(r.stdout, dtype=np.float32).copy()
 
 
-def pitch_stats(path: Path, t0: float | None = None, t1: float | None = None) -> dict | None:
-    """Median f0 (Hz) and range (p90-p10, semitones) of the voiced frames. YIN, 40 ms window, 10 ms hop."""
+def pitch_track(path: Path, t0: float | None = None, t1: float | None = None):
+    """-> (times s relative to t0, f0 Hz) of voiced frames. YIN, 40 ms window, 10 ms hop, 65-400 Hz."""
     import numpy as np
     sr, W, hop, tmin, tmax = 16000, 640, 160, 16000 // 400, 16000 // 65
     x = _pcm(path, t0, t1, sr)
     if len(x) < W + tmax + hop:
-        return None
+        return np.zeros(0), np.zeros(0)
     n = (len(x) - W - tmax) // hop
     idx = np.arange(n) * hop
     rms = np.array([np.sqrt(np.mean(x[i:i + W] ** 2)) for i in idx])
     gate = 0.12 * np.percentile(rms, 95)
     taus = np.arange(1, tmax + 1)
-    f0 = []
+    ts, f0 = [], []
     for i, e in zip(idx, rms):
         if e < gate:
             continue
@@ -218,12 +279,36 @@ def pitch_stats(path: Path, t0: float | None = None, t1: float | None = None) ->
             off = 0.5 * (a - c) / max(a - 2 * b + c, 1e-12)
         else:
             off = 0.0
+        ts.append((i + W / 2) / sr)
         f0.append(sr / (taus[k] + off))
-    if len(f0) < 10:
+    return np.array(ts), np.array(f0)
+
+
+def st(hz: float | None) -> float | None:
+    import math
+    return 12 * math.log2(hz / 100.0) if hz else None
+
+
+def pitch_stats(path: Path, t0: float | None = None, t1: float | None = None) -> dict | None:
+    """Median f0 (Hz), range (p90-p10, semitones) and f0 at the first/last 250 ms of voicing."""
+    import numpy as np
+    ts, f0 = pitch_track(path, t0, t1)
+    if len(f0) < 6:
         return None
-    st = 12 * np.log2(np.array(f0) / 100.0)
-    return {"f0Hz": round(float(100 * 2 ** (np.median(st) / 12)), 1), "medSt": round(float(np.median(st)), 2),
-            "rangeSt": round(float(np.percentile(st, 90) - np.percentile(st, 10)), 2), "voiced": len(f0)}
+    s = 12 * np.log2(f0 / 100.0)
+    hz = lambda v: round(float(100 * 2 ** (v / 12)), 1)  # noqa: E731
+    w = min(0.25, max(0.05, (ts[-1] - ts[0]) / 3))  # short words: first/last third
+    head, tail = s[ts <= ts[0] + w], s[ts >= ts[-1] - w]
+    return {"f0Hz": hz(np.median(s)), "medSt": round(float(np.median(s)), 2),
+            "rangeSt": round(float(np.percentile(s, 90) - np.percentile(s, 10)), 2), "voiced": len(f0),
+            "f0Start": hz(np.median(head)), "f0End": hz(np.median(tail))}
+
+
+def median_hz(path: Path, t0: float, t1: float) -> float | None:
+    """Median f0 of the voiced frames in [t0, t1] (None if (almost) unvoiced)."""
+    import numpy as np
+    _, f0 = pitch_track(path, max(0.0, t0), t1)
+    return round(float(np.median(f0)), 1) if len(f0) >= 3 else None
 
 
 def pitch_distance(a: dict | None, ref: dict | None) -> float | None:
@@ -232,19 +317,26 @@ def pitch_distance(a: dict | None, ref: dict | None) -> float | None:
     return round(abs(a["medSt"] - ref["medSt"]) + 0.5 * abs(a["rangeSt"] - ref["rangeSt"]), 2)
 
 
-def reference_pitch(p: dict, m: dict) -> dict | None:
-    """Pitch of the creator's original line (Demucs vocals if the voice clone left them, else the raw audio)."""
-    pdir = storage.project_dir(p["id"])
-    cache = pdir / "analysis" / f"pitch_{m['id']}.json"
-    got = storage.read_json(cache)
-    if got and got.get("start") == m["start"] and got.get("end") == m["end"]:
-        return got.get("stats")
+def reference_audio(p: dict) -> Path:
+    """The creator's isolated vocals for this project if the clone step left them (Demucs), else the raw audio."""
     vocals = PROJECTS_DIR / "_voices" / _creator_key(p) / p["id"] / "htdemucs" / "audio" / "vocals.wav"
-    src = vocals if vocals.exists() else pdir / "audio.mp3"
-    stats = pitch_stats(src, m["start"], m["end"])
+    return vocals if vocals.exists() else storage.project_dir(p["id"]) / "audio.mp3"
+
+
+def reference_pitch(p: dict, m: dict, t0: float | None = None, t1: float | None = None) -> dict | None:
+    """Pitch stats of the creator's original speech in [t0, t1] (default: the moment), cached per range."""
+    t0 = m["start"] if t0 is None else t0
+    t1 = m["end"] if t1 is None else t1
+    pdir = storage.project_dir(p["id"])
+    cache = pdir / "analysis" / f"pitch_{m['id']}_{t0:.2f}_{t1:.2f}.json"
+    got = storage.read_json(cache)
+    if got:
+        return got.get("stats")
+    src = reference_audio(p)
+    stats = pitch_stats(src, t0, t1)
     if stats:
-        stats["source"] = "demucs vocals" if src == vocals else "raw audio"
-    storage.write_json(cache, {"start": m["start"], "end": m["end"], "stats": stats})
+        stats["source"] = "demucs vocals" if src.suffix == ".wav" else "raw audio"
+    storage.write_json(cache, {"stats": stats})
     return stats
 
 
