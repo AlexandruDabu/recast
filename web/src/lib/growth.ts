@@ -430,6 +430,7 @@ export const DISCOVER_PRESETS: DiscoverPreset[] = [
     key: "blankets",
     kind: "home goods",
     label: "Hygge & Co. blankets",
+    cachedId: "d2a3b915ca5",
     query: {
       ...base,
       product: "Hygge & Co.: chunky-knit and weighted blankets, handmade in Romania, 290–590 lei. Winter launch, sold online. Goal: sales through a personal discount code.",
@@ -461,6 +462,7 @@ export const DISCOVER_PRESETS: DiscoverPreset[] = [
     key: "pulse",
     kind: "snack",
     label: "Pulse protein bars",
+    cachedId: "da86f387228",
     query: {
       ...base,
       product: "Pulse: high-protein bars with real ingredients and no added sugar, in 4 flavours, sold in gyms and online. Goal: trial with a free-sample code.",
