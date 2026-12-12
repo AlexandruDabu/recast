@@ -1,8 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Link2, Upload } from "lucide-react";
+import { Link2, Loader2, Upload } from "lucide-react";
+import { api } from "@/lib/api";
 import { Brackets } from "@/components/hack/frame";
 import { cn } from "@/lib/utils";
 
@@ -10,11 +12,27 @@ import { cn } from "@/lib/utils";
 export function UploadDrop() {
   const [drag, setDrag] = useState(false);
   const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+
+  const start = async (label: string, call: () => ReturnType<typeof api.createFromUrl>) => {
+    setBusy(true);
+    const t = toast.loading(`Decompiling ${label}…`);
+    try {
+      const { project, job } = await call();
+      toast.success("Target acquired", { id: t, description: "Building the Promo Map." });
+      router.push(`/studio/${project.id}?job=${job.id}`);
+    } catch (e) {
+      toast.error("Backend unreachable", { id: t, description: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const take = (f?: File) => {
-    if (!f) return;
-    toast(`Queued ${f.name}`, { description: "Upload goes live when the backend is connected." });
+    if (!f || busy) return;
+    void start(f.name, () => api.createFromFile(f));
   };
 
   return (
@@ -49,15 +67,16 @@ export function UploadDrop() {
           onClick={() => ref.current?.click()}
           className="flex w-full items-center justify-center gap-3 rounded-md border border-border bg-background/60 px-4 py-5 font-mono text-[13px] transition hover:border-primary/60 hover:text-primary"
         >
-          <Upload className="size-4 text-primary" />
+          {busy ? <Loader2 className="size-4 animate-spin text-primary" /> : <Upload className="size-4 text-primary" />}
           select file <span className="text-muted-foreground">or drag it here</span>
         </button>
         <input ref={ref} type="file" accept="video/*" className="hidden" onChange={(e) => take(e.target.files?.[0])} />
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!url.trim()) return;
-            toast(`Target locked: ${url}`, { description: "Link import goes live when the backend is connected." });
+            const u = url.trim();
+            if (!u || busy) return;
+            void start(u, () => api.createFromUrl(u));
             setUrl("");
           }}
           className="flex items-center gap-2 rounded-md border border-border bg-background/60 pl-3 focus-within:border-primary/60"

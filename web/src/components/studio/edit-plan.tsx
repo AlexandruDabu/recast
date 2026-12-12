@@ -4,11 +4,13 @@ import { Eye, Paperclip, Sparkles, Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { DIFFICULTY, LANES, METHODS, shortTime } from "@/lib/lanes";
 import type { PlanItem, Project } from "@/lib/types";
+import type { Job } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function EditPlan({
   project,
   plan,
+  job,
   onToggle,
   onFocus,
   onPreview,
@@ -16,6 +18,7 @@ export function EditPlan({
 }: {
   project: Project;
   plan: PlanItem[];
+  job: Job | null;
   onToggle: (id: string, v: boolean) => void;
   onFocus: (momentId: string) => void;
   onPreview: () => void;
@@ -111,6 +114,21 @@ export function EditPlan({
           </span>
           <span>render target: {project.width}p · h264</span>
         </div>
+        {job ? (
+          <div className="space-y-2 rounded-md border border-primary/30 bg-primary/[0.05] p-3">
+            <div className="flex items-center justify-between font-mono text-[11px]">
+              <span className="flex items-center gap-2 text-primary">
+                <span className="size-1.5 animate-pulse-dot rounded-full bg-primary" />
+                {job.kind} · {job.stage || job.status}
+              </span>
+              <span className="tabular-nums text-foreground">{Math.round(job.progress * 100)}%</span>
+            </div>
+            <div className="h-1 overflow-hidden rounded-full bg-muted">
+              <div className="h-full bg-primary shadow-[0_0_10px_var(--signal)] transition-all duration-500" style={{ width: `${job.progress * 100}%` }} />
+            </div>
+            <div className="truncate font-mono text-[10.5px] text-muted-foreground">› {job.log.at(-1) ?? "queued"}</div>
+          </div>
+        ) : (
         <div className="grid grid-cols-[auto_1fr] gap-2">
           <button
             type="button"
@@ -130,6 +148,7 @@ export function EditPlan({
             <span className="absolute inset-y-0 -left-1/3 w-1/3 skew-x-12 bg-white/25 transition-all duration-700 group-hover:left-[120%]" />
           </button>
         </div>
+        )}
       </div>
     </div>
   );
