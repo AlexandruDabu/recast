@@ -44,7 +44,8 @@ type PlanItem = {
   fit?: object;           // backend voice report (duration ratio, settings, takes, pick reason); display only
 };
 type Replace = {
-  mode: "words" | "sentence";   // words: only the changed words (e.g. a brand name); sentence: a rewritten line
+  mode: "words" | "sentence" | "full";   // words: only the changed words; sentence: a rewritten line;
+                                // full: ALL his speech in [start, end] is replaced by one new dry vocal track
   start: number; end: number;   // source seconds, gap to gap: end of his previous word -> start of his next word.
                                 // Crossfades and any change to his audio stay inside [start, end].
   speechStart: number; speechEnd: number;  // his original words being replaced (inside [start, end])
@@ -146,6 +147,14 @@ For every enabled speech/cta item with a newLine the backend sets `replace` + `a
   `end - 0.05`, replace only his audio inside [start, end] (crossfades inside the gaps), lip sync only that window
   (+ pad). It may re-pick among `takes` by pitch continuity at the joins; report the take used in `qa.notes`.
   Without `replace`, the old behaviour (moment start/end) applies.
+- **full** mode (window re-voice, `POST /api/projects/{id}/voice/script`): the asset (`takes[0]` = `asset.assetId`) is
+  ONE dry vocal WAV (mono 44.1 kHz) whose t=0 is `start` and whose length is `end - start`; it replaces all of his
+  speech in [start, end]. Each new sentence starts at the onset of one of his original sentences (his pauses stay).
+  `replace.alignment` is the URL of `<assetId>.alignment.json`: `{window{start,end,duration}, sampleRate, voice,
+  sentences[{slot, text, gloss, original, origStart, origEnd, start, end, windowStart, windowEnd, levelDb, rate,
+  hisRate, f0Hz, hisF0Hz, speed}], qa}` (start/end in source seconds, windowStart/End relative to the WAV).
+  Engine: remove his vocals in the window (keep room tone / music), place the WAV at `start` with his room/echo,
+  lip sync the faces in the window. The project also keeps `<name>_script.json` / `.txt` (script + plan item).
 
 ## 5. Growth: Creator Scanner + Negotiator (backend `backend/app/growth/`, router included by main.py)
 

@@ -31,7 +31,7 @@ export function ScannerHub() {
     <div className="mx-auto w-full max-w-[1600px] px-4 py-8 md:px-6">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="label-mono text-primary">module 02</div>
+          <div className="label-mono text-primary">steps 01–02 · research &amp; vet</div>
           <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Creator Scanner</h1>
           <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
             Find the creators your audience already watches. Real follower, view and like counts from the platforms; AI judges the fit. Then deep-scan,

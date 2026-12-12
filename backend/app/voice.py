@@ -128,6 +128,26 @@ VOICE_SETTINGS = {"stability": 0.4, "similarity_boost": 0.9, "style": 0.2, "use_
 SPEED_MIN, SPEED_MAX = 0.92, 1.08
 
 
+MAX_CONCURRENT = 3  # ElevenLabs Starter: 3 concurrent requests
+
+
+def _post_tts(url: str, body: dict):
+    """POST with backoff on 429 (concurrency/rate limit); drops language_code once if the model rejects it."""
+    import time
+    for attempt in range(6):
+        r = httpx.post(url, headers=_h(), json=body, timeout=120)
+        if r.status_code == 429:
+            time.sleep(1.5 * (attempt + 1))
+            continue
+        if r.status_code >= 400 and "language_code" in body:
+            body = {k: v for k, v in body.items() if k != "language_code"}
+            continue
+        break
+    if r.status_code >= 400:
+        raise RuntimeError(f"TTS HTTP {r.status_code}: {r.text[:200]}")
+    return r
+
+
 def tts(voice_id: str, text: str, out: Path, *, language: str = "", speed: float = 1.0,
         previous_text: str = "", next_text: str = "", seed: int | None = None) -> Path:
     body = {"text": text, "model_id": TTS_MODEL,
@@ -140,12 +160,7 @@ def tts(voice_id: str, text: str, out: Path, *, language: str = "", speed: float
         body["next_text"] = next_text[:400]
     if seed is not None:
         body["seed"] = int(seed)
-    r = httpx.post(f"{API}/text-to-speech/{voice_id}?output_format=mp3_44100_128", headers=_h(), json=body, timeout=120)
-    if r.status_code >= 400 and "language_code" in body:
-        body.pop("language_code")
-        r = httpx.post(f"{API}/text-to-speech/{voice_id}?output_format=mp3_44100_128", headers=_h(), json=body, timeout=120)
-    if r.status_code >= 400:
-        raise RuntimeError(f"TTS HTTP {r.status_code}: {r.text[:200]}")
+    r = _post_tts(f"{API}/text-to-speech/{voice_id}?output_format=mp3_44100_128", body)
     out.write_bytes(r.content)
     return out
 
@@ -170,13 +185,7 @@ def tts_timed(voice_id: str, text: str, out_wav: Path, *, language: str = "", sp
     if seed is not None:
         body["seed"] = int(seed)
     url = f"{API}/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128"
-    r = httpx.post(url, headers=_h(), json=body, timeout=120)
-    if r.status_code >= 400 and "language_code" in body:
-        body.pop("language_code")
-        r = httpx.post(url, headers=_h(), json=body, timeout=120)
-    if r.status_code >= 400:
-        raise RuntimeError(f"TTS HTTP {r.status_code}: {r.text[:200]}")
-    d = r.json()
+    d = _post_tts(url, body).json()
     mp3 = out_wav.with_suffix(".src.mp3")
     mp3.write_bytes(base64.b64decode(d["audio_base64"]))
     sr = 44100

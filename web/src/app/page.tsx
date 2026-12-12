@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Lock, Radar, ScanSearch, Handshake, Clapperboard } from "lucide-react";
+import { ArrowRight, Camera, Check, Lock, Play, Radar, Handshake, Clapperboard } from "lucide-react";
 import { Brackets, Frame, SectionLabel } from "@/components/hack/frame";
 import { GlitchText } from "@/components/hack/glitch-text";
 import { TerminalLog, type LogLine } from "@/components/hack/terminal-log";
@@ -9,23 +9,22 @@ import { Showcase } from "@/components/home/showcase";
 import { PROJECTS } from "@/lib/demo-data";
 import { LANES, shortTime } from "@/lib/lanes";
 import { cn } from "@/lib/utils";
+import { CREATOR_STEP, STORY, TEAM_JOBS } from "@/lib/story";
 
 const BOOT: LogLine[] = [
-  { text: "recast decompile ./selly-outro.mp4", tone: "cmd", delay: 500 },
-  { text: "› ingest      1920x1080 @25fps · 43.56s · h264", delay: 350 },
-  { text: "› transcribe  scribe-v2 · ro · 357 words", delay: 300 },
-  { text: "› shots       1 shot · camera LOCKED", delay: 250 },
-  { text: "› ocr         “Deluxe” ×5 · “CHEESECAKE” · “CRÈME BRÛLÉE”", delay: 250 },
-  { text: "› vision      6 products on desk · static", delay: 300 },
-  { text: "✓ promo map   5 moments · sponsor: Lidl Deluxe", tone: "ok", delay: 350 },
-  { text: "recast --brief \"make it promote AURUM desserts\"", tone: "cmd", delay: 700 },
-  { text: "› director    4 edits · lanes consistent ✓", delay: 400 },
-  { text: "› plate       hero still → 1089 frames · grain matched", delay: 400 },
-  { text: "› voice       sponsor read rewritten · 4.4s ±10%", delay: 300 },
-  { text: "✓ output      v1 ready · nobody will notice", tone: "ok", delay: 400 },
+  { text: "recast campaign --brand AURUM --budget 8000EUR", tone: "cmd", delay: 500 },
+  { text: "› research    205 posts searched · 34 creators fit the brief", delay: 450 },
+  { text: "› vet         @selly · fit 68 · festive food deal found", delay: 400 },
+  { text: "› negotiate   6 creators · 3 signed · €5,200 · CPM €8.50", delay: 450 },
+  { text: "✓ deals       closed inside budget", tone: "ok", delay: 350 },
+  { text: "› creator     films the video (their job, not ours)", delay: 500 },
+  { text: "recast adapt ./selly-intro.mp4 --product AURUM", tone: "cmd", delay: 700 },
+  { text: "› desk        6 products out · AURUM holiday set in · hands live", delay: 400 },
+  { text: "› in hand     chips bag → AURUM truffle chips", delay: 350 },
+  { text: "› voice       new script · his cloned voice · lips synced", delay: 350 },
+  { text: "✓ output      ready · next: another city, country or product", tone: "ok", delay: 400 },
 ];
 
-const PIPELINE = ["ingest", "understand", "direct", "swap", "composite", "assemble", "qa"];
 
 export default function Home() {
   return (
@@ -52,40 +51,47 @@ export default function Home() {
             </h1>
 
             <p className="mt-6 max-w-xl text-2xl font-medium tracking-tight text-foreground md:text-3xl">
-              Shoot once. <span className="text-primary text-glow">Sell forever.</span>
+              Creators make the content. <span className="text-primary text-glow">We run everything else.</span>
             </p>
             <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground">
-              We reverse-engineer sponsored videos. Recast finds every product, logo and spoken
-              brand mention, then re-renders the video for a new brand, product or market.
-              Pixels, voice and lips included. It looks like it was never edited.
+              Recast is your influencer marketing team. It researches the market, finds and vets the right creators,
+              negotiates every deal inside your budget, then adapts the finished videos to new products, cities and
+              countries. No reshoot, and nobody can tell it was edited.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
-                href="/studio/selly-outro"
+                href={STORY[0].href}
                 className="group relative flex h-11 items-center gap-2 overflow-hidden rounded-md bg-primary px-5 font-mono text-[13px] font-semibold tracking-wider text-primary-foreground uppercase transition hover:brightness-110 box-glow"
               >
-                <Clapperboard className="size-4" />
-                open studio
+                <Play className="size-4" />
+                walk through a launch
                 <ArrowRight className="size-4 transition group-hover:translate-x-0.5" />
                 <span className="absolute inset-y-0 -left-1/3 w-1/3 skew-x-12 bg-white/25 transition-all duration-700 group-hover:left-[120%]" />
               </Link>
-              <Link
-                href="/scanner"
+              <a
+                href="#story"
                 className="flex h-11 items-center gap-2 rounded-md border border-border bg-panel/60 px-5 font-mono text-[13px] tracking-wider text-foreground uppercase backdrop-blur transition hover:border-primary/50 hover:text-primary"
               >
-                <ScanSearch className="size-4" />
-                scan a creator
-              </Link>
+                how it works
+              </a>
             </div>
 
             <div className="mt-10 flex flex-wrap items-center gap-x-1.5 gap-y-2 font-mono text-[11px]">
-              {PIPELINE.map((s, i) => (
-                <span key={s} className="flex items-center gap-1.5">
-                  <span className="rounded-[3px] border border-border bg-panel/70 px-2 py-0.5 text-muted-foreground">
-                    <span className="text-primary/70">{String(i + 1).padStart(2, "0")}</span> {s}
-                  </span>
-                  {i < PIPELINE.length - 1 && <span className="text-primary/50">→</span>}
+              {STORY.map((s, i) => (
+                <span key={s.key} className="flex items-center gap-1.5">
+                  {s.key === "recast" && (
+                    <>
+                      <span className="flex items-center gap-1 rounded-[3px] border border-dashed border-border px-2 py-0.5 text-muted-foreground/70">
+                        <Camera className="size-3" /> creator films
+                      </span>
+                      <span className="text-primary/50">→</span>
+                    </>
+                  )}
+                  <Link href={s.href} className="rounded-[3px] border border-border bg-panel/70 px-2 py-0.5 text-muted-foreground transition hover:border-primary/50 hover:text-primary">
+                    <span className="text-primary/70">{s.n}</span> {s.verb.toLowerCase()}
+                  </Link>
+                  {i < STORY.length - 1 && <span className="text-primary/50">→</span>}
                 </span>
               ))}
             </div>
@@ -97,9 +103,64 @@ export default function Home() {
           </div>
         </section>
 
+        {/* STORY */}
+        <section id="story" className="scroll-mt-16 pb-16">
+          <SectionLabel>the story · one launch, end to end</SectionLabel>
+          <p className="mt-3 max-w-3xl text-[14px] text-muted-foreground">
+            Follow AURUM, a dessert brand launching in Romania, through all four steps. Every number below comes from a real
+            run, and every card opens that exact run.
+          </p>
+          <div className="mt-6 grid gap-3 lg:grid-cols-[1fr_1fr_1fr_150px_1fr]">
+            {STORY.slice(0, 3).map((s) => (
+              <StoryCard key={s.key} step={s} />
+            ))}
+            <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border p-4 text-center">
+              <Camera className="size-5 text-muted-foreground" />
+              <div className="font-mono text-[12px] font-semibold">{CREATOR_STEP.title}</div>
+              <p className="text-[11.5px] leading-snug text-muted-foreground">{CREATOR_STEP.line}</p>
+            </div>
+            <StoryCard step={STORY[3]} />
+          </div>
+        </section>
+
+        {/* TEAM */}
+        <section className="pb-16">
+          <Frame index="∑" label="your marketing team, mapped">
+            <div className="grid gap-6 p-6 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)] lg:items-center">
+              <div>
+                <div className="font-mono text-5xl font-bold tracking-tighter text-primary text-glow">
+                  {TEAM_JOBS.filter((j) => j.us).length}
+                  <span className="text-2xl text-muted-foreground"> / {TEAM_JOBS.length}</span>
+                </div>
+                <p className="mt-2 text-[14px] text-muted-foreground">
+                  jobs of an influencer marketing team, handled. The one left is the creator&apos;s craft, and we keep it that way.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {TEAM_JOBS.map((j) => (
+                  <span
+                    key={j.job}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[12px]",
+                      j.us ? "border-primary/40 bg-primary/10 text-foreground" : "border-dashed border-border text-muted-foreground",
+                    )}
+                  >
+                    {j.us ? <Check className="size-3.5 text-primary" /> : <Camera className="size-3.5" />}
+                    {j.job}
+                    {!j.us && <span className="text-[10px] text-muted-foreground/70">· the creator</span>}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </Frame>
+        </section>
+
         {/* SHOWCASE */}
         <section className="pb-16">
-          <Showcase />
+          <SectionLabel>step 04 · recast, up close</SectionLabel>
+          <div className="mt-5">
+            <Showcase />
+          </div>
         </section>
 
         {/* DROP ZONE */}
@@ -113,30 +174,30 @@ export default function Home() {
           <div className="mt-5 grid gap-4 md:grid-cols-3">
             <ModuleCard
               n="01"
-              href="/studio/selly-outro"
-              icon={<Clapperboard className="size-5" />}
-              title="Recast Studio"
-              status="online"
-              body="Promo Map → Director chat → Edit Plan → seamless re-render. Product swaps, voice, lip sync, captions."
-              tags={["static plate", "planar track", "voice clone", "lip sync"]}
-            />
-            <ModuleCard
-              n="02"
               href="/scanner"
               icon={<Radar className="size-5" />}
               title="Creator Scanner"
               status="online"
-              body="Paste an Instagram / TikTok / YouTube handle. Get a brand-fit score, audience read and safety flags."
-              tags={["cobalt", "video understanding", "fit score"]}
+              body="Research and vet. Search TikTok and Instagram from a brief, rank creators by real fit, then deep-scan one video by video."
+              tags={["discover", "deep scan", "paid-promo detection"]}
+            />
+            <ModuleCard
+              n="02"
+              href="/negotiator"
+              icon={<Handshake className="size-5" />}
+              title="Negotiator"
+              status="online"
+              body="Campaigns with one budget and fee range. The agent prices each creator from their audience and negotiates in their language."
+              tags={["campaigns", "budget-coded pricing", "human tone"]}
             />
             <ModuleCard
               n="03"
-              icon={<Handshake className="size-5" />}
-              title="Negotiator"
-              status="classified"
-              body="AI agent that drafts outreach and negotiates rates and reuse rights. Unlocks after feature freeze."
-              tags={["stretch goal"]}
-              locked
+              href="/studio/selly-intro"
+              icon={<Clapperboard className="size-5" />}
+              title="Recast Studio"
+              status="online"
+              body="Promo Map → Director chat → Edit Plan → seamless re-render. Products, the product in hand, script and voice."
+              tags={["static plate", "video edit", "voice clone", "lip sync"]}
             />
           </div>
         </section>
@@ -257,6 +318,35 @@ function ModuleCard({
   return (
     <Link href={href} className="group">
       {inner}
+    </Link>
+  );
+}
+
+function StoryCard({ step: s }: { step: (typeof STORY)[number] }) {
+  return (
+    <Link href={s.href} className="group">
+      <Frame className="h-full transition group-hover:border-primary/40" brackets>
+        <div className="flex h-full flex-col gap-3 p-5">
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-[11px] text-primary/70">{s.n}</span>
+            <span className="font-mono text-xl font-bold tracking-tight">{s.verb}</span>
+            <span className="label-mono ml-auto text-[9px] text-muted-foreground">{s.module}</span>
+          </div>
+          <div className="text-[14px] font-medium text-foreground">{s.title}</div>
+          <p className="text-[12.5px] leading-relaxed text-muted-foreground">{s.line}</p>
+          <ul className="mt-auto space-y-1 border-t border-border pt-3 font-mono text-[11px]">
+            {s.proof.map((p) => (
+              <li key={p} className="flex gap-1.5 text-foreground/85">
+                <span className="text-primary">✓</span>
+                {p}
+              </li>
+            ))}
+          </ul>
+          <span className="label-mono flex items-center gap-1 text-[10px] text-primary/80 group-hover:text-primary">
+            see it live <ArrowRight className="size-3 transition group-hover:translate-x-0.5" />
+          </span>
+        </div>
+      </Frame>
     </Link>
   );
 }

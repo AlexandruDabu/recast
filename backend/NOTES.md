@@ -56,6 +56,17 @@ A job whose worker died is reported as `error` on the next GET. The Director cal
     (hidden from `GET /assets`), ranked in `replace.takes`; settings: `eleven_multilingual_v2` stability 0.4,
     similarity 0.9, style 0.2, speaker boost. Mode, span, context, takes and pick go in `fit` and `qa.notes`.
   - Older audio (no `fit.v` 3) is regenerated at render time.
+- **Window re-voice / promo script** (`app/voicescript.py`, `POST /api/projects/{id}/voice/script` {start, end,
+  brief, rules?, name?, speechEnd?, script?, takes?} → Job, task `voicescript`): his speech in the window split into
+  slots at his real pauses (≥0.29 s; slots <0.8 s merge into the one before); Opus writes one line per slot from the
+  brief at the clone's natural pace (6.7 syl/s), with visual cues (product held up = tracked box centre in the upper
+  45%); per slot: probe at speed 1.0, rewrite shorter if it can't fit, 3 takes (max 3 concurrent, 429 backoff),
+  stitched to the previous two / next NEW lines; pick = fits + pitch continuity with the previous line + closeness
+  to his pitch + no rushing (rate ≤ his ×1.05). Assembly: each line starts at his original onset, level −20 dBFS
+  active RMS ± his own per-sentence dynamics (±3 dB). Writes `assets/<id>.wav` (dry, mono 44.1 kHz, t=0 = window
+  start), `assets/<id>.alignment.json`, `<name>_script.json/.txt` (incl. plan item `replace.mode "full"`).
+  `voicescript.remix(job, p, name, {slot: runAssetId})` re-assembles from the kept picked takes of earlier runs.
+  selly-intro promo (14.90–30.65): final vocal `a00d004bab7`.
 - **fal balance**: `health.fal_locked()` is a zero-cost probe (sync call with an empty body: 403 "Exhausted balance"
   when locked, 422 otherwise); `/api/health` shows `services.fal=false` with the reason. Image generation checks it
   first; preview/render watch the engine's log lines and on the first "Exhausted balance" mark job + render as

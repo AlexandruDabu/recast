@@ -201,6 +201,28 @@ def get_assets(pid: str):
     return [clean(a) for a in storage.load_assets(pid) if not a.get("takeOf")]  # alternate voice takes stay internal
 
 
+@app.post("/api/projects/{pid}/voice/script")
+async def voice_script(pid: str, req: Request):
+    """New script for a window, voiced in the creator's clone -> Job (kind asset) -> result {assetId, audio, script,
+    qa, planItem}. Body: {start, end, brief, rules?, name?, speechEnd?, script?: {slot: text}, takes?}."""
+    from .jobs import Job
+    p = _project_or_404(pid)
+    body = await _json(req)
+    try:
+        t0, t1 = float(body["start"]), float(body["end"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "start and end (seconds) are required")
+    if not (0 <= t0 < t1 <= p["duration"] + 0.05) or not (body.get("brief") or "").strip():
+        raise HTTPException(400, "need 0 <= start < end <= duration and a brief")
+    job = Job("asset", pid)
+    job.data["mode"] = "voicescript"
+    jobs.spawn(job, "voicescript", {"start": t0, "end": min(t1, p["duration"]), "brief": body["brief"],
+                                    "rules": body.get("rules") or "", "name": body.get("name") or "promo",
+                                    "speechEnd": body.get("speechEnd"), "script": body.get("script"),
+                                    "takes": body.get("takes")})
+    return job.public()
+
+
 @app.post("/api/projects/{pid}/assets/generate")
 async def generate_asset(pid: str, req: Request):
     from . import assets

@@ -143,7 +143,7 @@ export function NegotiatorView() {
   return (
     <div className="mx-auto w-full max-w-[1600px] px-4 py-8 md:px-6">
       <div className="mb-6">
-        <div className="label-mono text-primary">module 03</div>
+        <div className="label-mono text-primary">step 03 · negotiate</div>
         <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Negotiator</h1>
         <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
           An agent that negotiates for the brand, inside limits you set. It writes the outreach, answers counter-offers and trades fee for Recast

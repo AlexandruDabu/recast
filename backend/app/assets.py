@@ -188,13 +188,13 @@ def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> di
         if words_mode:
             job.progress(0.3, "tts", f"{TAKES_WORDS} takes of '{text}' stitched to '...{rp['before'][-30:]}' / "
                                      f"'{rp['after'][:30]}...'")
-            with Pool(TAKES_WORDS) as ex:
+            with Pool(voice.MAX_CONCURRENT) as ex:
                 takes = list(ex.map(lambda _: one(1.0), range(TAKES_WORDS)))
             if not any(t["voiceSec"] <= slot for t in takes) and not rounds:
                 rounds.append(takes)
                 speed = voice.SPEED_MAX
                 job.log(f"no take fits the {slot:.2f}s gap -> retry at speed {speed}")
-                with Pool(TAKES_WORDS) as ex:
+                with Pool(voice.MAX_CONCURRENT) as ex:
                     takes = list(ex.map(lambda _: one(speed), range(TAKES_WORDS)))
             rounds.append(takes)
             break
@@ -207,7 +207,7 @@ def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> di
         speed = 1.0 if abs(natural / slot - 1) <= 0.04 else max(voice.SPEED_MIN, min(voice.SPEED_MAX, natural / slot))
         job.progress(0.7, "tts", f"{TAKES_SENTENCE} takes at speed {speed:.2f} (natural {natural:.2f}s, slot {slot:.2f}s)")
         n = TAKES_SENTENCE - (1 if speed == 1.0 else 0)
-        with Pool(n) as ex:
+        with Pool(min(n, voice.MAX_CONCURRENT)) as ex:
             takes = ([probe] if speed == 1.0 else []) + list(ex.map(lambda _: one(speed), range(n)))
         if speed != 1.0:
             rounds.append([probe])

@@ -38,3 +38,10 @@
   (audienceMatch, fairFee, openingOffer, walkAway, walkLimit, source) makes a good side card; `demographics.source ===
   "estimate"` must be labelled est. `campaign.spend` + `campaign.log` for the header. Demo ids: AURUM `cbe54c1b91f`
   (6 deals, 3 agreed), BibleChat `ca871eb88c0` (1 deal agreed). Campaign deals also appear in `GET /api/deals`.
+
+## from backend agent, round 5 (window re-voice)
+- **engine agent**: selly-intro promo cut 14.90–30.65 s: dry vocal `projects/selly-intro/assets/a00d004bab7.wav`
+  (15.75 s, mono 44.1 kHz, t=0 = 14.90 s in the source), alignment
+  `projects/selly-intro/assets/a00d004bab7.alignment.json`, script + plan item `projects/selly-intro/promo_script.json`
+  (`replace.mode "full"`, start 14.90, end 30.65). Sentences start at his onsets 15.10 / 21.54 / 23.88 / 28.34;
+  speech ends 30.22.

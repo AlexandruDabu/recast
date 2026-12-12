@@ -207,7 +207,7 @@ export function CampaignsView() {
     <div className="mx-auto max-w-[1600px] px-6 py-8">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="label-mono text-primary">module 03</div>
+          <div className="label-mono text-primary">step 03 · negotiate</div>
           <h1 className="mt-1 font-mono text-3xl font-semibold tracking-tight">Negotiator</h1>
           <p className="mt-2 max-w-2xl text-[14px] text-muted-foreground">
             One budget, many creators. Each campaign sets the range and the approach; the agent prices every creator from their real audience
@@ -513,7 +513,7 @@ function CampaignBoard({
         <Kpi k="remaining" v={money(s.remaining, c.currency)} />
         <Kpi k="creators signed" v={`${s.agreedCreators} / ${c.creatorsTarget}`} />
         <Kpi k="cost per video" v={s.costPerVideo != null ? money(s.costPerVideo, c.currency) : "—"} />
-        <Kpi k="CPM (projected)" v={s.cpm != null ? money(s.cpm, c.currency) : "—"} sub={s.projectedViews != null ? `${compact(s.projectedViews)} views` : undefined} />
+        <Kpi k="CPM (projected)" v={s.cpm != null ? money2(s.cpm, c.currency) : "—"} sub={s.projectedViews != null ? `${compact(s.projectedViews)} views` : undefined} />
       </div>
       <div className="px-4 pt-3 pb-4">
         <div className="flex h-2 overflow-hidden rounded-full bg-muted">
@@ -1007,6 +1007,9 @@ function DataForm({ busy, onSubmit }: { busy: boolean; onSubmit: (d: Demographic
 }
 
 // ───────────────────────── small bits
+
+const money2 = (n: number, currency: string) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 
 function L({ label, children }: { label: string; children: React.ReactNode }) {
   return (

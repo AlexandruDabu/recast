@@ -28,6 +28,14 @@ def _asset(job: jobs.Job, params: dict):
     return assets._gen_images(job, p, item, m, params.get("prompt"))
 
 
+def _voicescript(job: jobs.Job, params: dict):
+    from backend.app import voicescript
+    p = storage.load_project(job.project_id)
+    return voicescript.build(job, p, float(params["start"]), float(params["end"]), params["brief"],
+                             params.get("rules") or "", params.get("name") or "promo", params.get("speechEnd"),
+                             params.get("script"), params.get("takes"))
+
+
 def _preview(job: jobs.Job, params: dict):
     from backend.app import render
     return render.run_preview(job, params["plan"])
@@ -38,7 +46,7 @@ def _render(job: jobs.Job, params: dict):
     return render.run_render(job, params["plan"], params["renderId"])
 
 
-TASKS = {"analyze": _analyze, "asset": _asset, "preview": _preview, "render": _render}
+TASKS = {"analyze": _analyze, "asset": _asset, "preview": _preview, "render": _render, "voicescript": _voicescript}
 
 
 def main():

@@ -9,10 +9,10 @@ import { Logo } from "./logo";
 type NavItem = { href: string; label: string; key: string; match?: string; locked?: boolean };
 
 const NAV: NavItem[] = [
-  { href: "/", label: "command", key: "00" },
-  { href: "/studio/selly-outro", match: "/studio", label: "studio", key: "01" },
-  { href: "/scanner", label: "scanner", key: "02" },
-  { href: "/negotiator", label: "negotiator", key: "03" },
+  { href: "/", label: "story", key: "00" },
+  { href: "/scanner", label: "scanner", key: "01" },
+  { href: "/negotiator", label: "negotiator", key: "02" },
+  { href: "/studio/selly-intro", match: "/studio", label: "studio", key: "03" },
   { href: "/pitch", label: "pitch", key: "04" },
 ];
 
