@@ -6,8 +6,13 @@ preview(project_dir, plan, assets, out_dir, progress) -> list    key-frame befor
 Supported now: plan items whose methods include "static" (products / logos / text standing still in a locked-off
 shot). Static items that overlap in time are merged into ONE plate swap (one hero still for the union of their
 boxes), so e.g. "replace the desk products" and "replace the logos on those products" stay consistent.
-Speech items (voice / lipsync) go through engine.speech.replace_speech when an audio asset is attached.
-Everything else (planar, ai-video, text re-render) is skipped with a log line.
+ai-video items (a moving object) go through engine.ai_video (SAM 3 track, nano-banana in-shot reference, chunked
+Kling O3 edit, repaint inside the mask), after the static swaps and before speech. They cost money: fal is only
+called when the item has confirmCost: true (else skipped with "needs cost confirmation (~$X)"); cached chunks are
+reused either way. Items on linked moments (the bag and the label on it) are one repaint.
+Speech items (voice / lipsync) go through engine.speech.replace_speech when an audio asset is attached;
+Replace.mode "full" goes through engine.speech_full.replace_full (whole vocal stem + lip sync of the window).
+Everything else (planar, text re-render) is skipped with a log line.
 """
 from __future__ import annotations
 
@@ -215,6 +220,25 @@ def _prepare_group(project_dir: Path, src: Path, info: dict, group: dict, assets
     return {"cache": cache, "work": work, "mask": mask_p, "hero": hero, "how": how}
 
 
+def _ai_groups(items: list[dict], moments: dict) -> list[list[dict]]:
+    """ai-video items on the same object (linked moments, e.g. the bag + the label printed on it) -> one repaint.
+    The first item with an attached/generated asset leads (its asset is the new product)."""
+    ai = [it for it in items if "ai-video" in (it.get("methods") or []) and "static" not in (it.get("methods") or [])]
+    groups: list[list[dict]] = []
+    for it in ai:
+        mid = it.get("momentId")
+        links = set((moments.get(mid) or {}).get("links") or [])
+        g = next((g for g in groups if any(o.get("momentId") in links or mid in set(
+            (moments.get(o.get("momentId")) or {}).get("links") or []) for o in g)), None)
+        if g is None:
+            groups.append([it])
+        else:
+            g.append(it)
+    for g in groups:
+        g.sort(key=lambda it: 0 if (it.get("asset") or {}).get("assetId") else 1)
+    return groups
+
+
 def _frame_range(group: dict, info: dict) -> tuple[int, int] | None:
     fps, n = info["fps"], info["nb_frames"]
     f0, f1 = int(round(group["start"] * fps)), int(round(group["end"] * fps))
@@ -257,6 +281,27 @@ def _speech_args(it: dict, m: dict, audio: Path, assets: dict) -> tuple:
     return s0, s1, mode, span, audio
 
 
+def _speech_full(it: dict, audio: Path, current: Path, seg: Path, wd: Path, lips: bool, crf, progress) -> dict:
+    """Replace.mode 'full': the asset is ONE dry vocal whose t=0 is replace.start (CONTRACT 4.1)."""
+    import os
+    from .speech_full import DEFAULT_LIPSYNC, replace_full
+    rp = it.get("replace") or {}
+    al = audio.parent / f"{audio.stem}.alignment.json"
+    sents = json.loads(al.read_text()).get("sentences") if al.exists() else None
+    model = rp.get("lipsyncModel") or os.environ.get("RECAST_LIPSYNC_MODEL") or DEFAULT_LIPSYNC
+    q = replace_full(current, float(rp["start"]), float(rp["end"]), audio, seg, wd, sentences=sents, lipsync=lips,
+                     model=model, crf=crf, progress=progress)
+    au, ls = q["audio"], q.get("lipsync") or {}
+    lifts = ", ".join(f"{p['slot']} {p['lift_st']:+.1f} st" for p in au.get("pitch") or [] if p.get("lift_st"))
+    q["note"] = (f"speech {it['id']} (full): his whole vocal replaced over frames {q['window_frames'][0]}-"
+                 f"{q['window_frames'][1]}" + (" (whole clip, room-tone fades)" if q["whole"] else "")
+                 + f"; loudness {au['lufs_his']:.1f} LUFS ({au['gain_db']:+.1f} dB), room wet {au['room'].get('wet')}, "
+                 f"bed {au['room_tone_bed']['bed_db'][0]} dB" + (f", pitch lift {lifts}" if lifts else "")
+                 + (f"; lip sync {q['lipsync_model']} (~${ls.get('cost_usd', 0):.2f}, cached results are free)"
+                    if lips else ""))
+    return q
+
+
 def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir: Path,
            progress: Progress) -> dict:
     """Apply enabled PlanItems to source.mp4, write out_dir/output.mp4 (+ render.json, engine.json).
@@ -280,15 +325,17 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
     groups, skipped = _static_groups(project, items, lambda l: log(l, 0.01, "plan"))
     speech = [it for it in items if "static" not in (it.get("methods") or [])
               and ({"voice", "lipsync"} & set(it.get("methods") or []))]
-    handled = {it["id"] for g in groups for it in g["items"]} | {it["id"] for it in speech}
+    ai_groups = _ai_groups(items, moments)
+    handled = ({it["id"] for g in groups for it in g["items"]} | {it["id"] for it in speech}
+               | {it["id"] for g in ai_groups for it in g})
     for it in items:
         if it["id"] not in handled and not any(s["id"] == it["id"] for s in skipped):
             skipped.append({"id": it["id"], "reason": f"methods {it.get('methods')} not supported by the engine yet"})
             log(f"skip {it['id']} ({moments.get(it.get('momentId'), {}).get('title', it.get('momentId'))}): "
                 f"methods {it.get('methods')} not supported yet", 0.01, "plan")
 
-    n_steps = max(1, len(groups) + len(speech))
-    n_real = len(groups) + len(speech)
+    n_steps = max(1, len(groups) + len(ai_groups) + len(speech))
+    n_real = len(groups) + len(ai_groups) + len(speech)
     # intermediate passes are encoded near-losslessly; only the last pass uses the source-matched CRF
     crf_for = lambda k: None if k == n_real - 1 else 10.0  # noqa: E731
     current = src
@@ -321,6 +368,37 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
                 skipped.append({"id": it["id"], "reason": f"static swap failed: {type(e).__name__}: {e}"[:300]})
             log(f"static swap #{gi + 1} FAILED: {type(e).__name__}: {str(e)[:200]}", a, "plate")
 
+    for gi, g in enumerate(ai_groups):
+        a, b = step / n_steps, (step + 1) / n_steps
+        step += 1
+        lead = dict(g[0], confirmCost=any(bool(it.get("confirmCost")) for it in g))
+        ids = ", ".join(it["id"] for it in g)
+        m = moments.get(lead.get("momentId"), {})
+        log(f"ai-video repaint #{gi + 1}: items {ids} ({m.get('title', lead.get('momentId'))})", a, "ai-video")
+        try:
+            from .ai_video import NeedsConfirmation, apply as ai_apply
+            seg = seg_dir / f"aivideo_{gi + 1}.mp4"
+            q = ai_apply(project_dir, src, current, lead, m, assets, seg, out_dir / "qa" / f"aivideo_{gi + 1}",
+                         crf=crf_for(step - 1), progress=_sub(progress, a, b),
+                         log=lambda l, a=a: log(l, a, "ai-video"))
+            current = seg
+            applied += [{"id": it["id"], "method": "ai-video", "leadItem": lead["id"]} for it in g]
+            rq = q.get("repaint") or {}
+            qa_notes.append(
+                f"ai-video {ids}: {q['onscreen_s']:.1f}s on screen, estimate ~${q['estimate_usd']:.2f}; Kling cache "
+                f"{q['cache_hit']} ({len(q['cached_chunks'])} cached chunk(s), {len(q['new_chunks'])} rendered, "
+                f"spent ~${q.get('spent_usd', 0):.2f} this render); seams at {rq.get('seams')}, registration ECC median "
+                f"{(rq.get('ecc_median') or 0):.3f}, {len(rq.get('filled') or {})} frame(s) filled from neighbours")
+        except NeedsConfirmation as e:
+            for it in g:
+                skipped.append({"id": it["id"], "reason": str(e), "estimateUsd": e.estimate})
+            log(f"skip {ids}: {e} (set confirmCost: true on the item to run it)", a, "ai-video")
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            for it in g:
+                skipped.append({"id": it["id"], "reason": f"ai-video failed: {type(e).__name__}: {e}"[:300]})
+            log(f"ai-video #{gi + 1} FAILED: {type(e).__name__}: {str(e)[:200]}", a, "ai-video")
+
     for it in speech:
         a, b = step / n_steps, (step + 1) / n_steps
         step += 1
@@ -343,6 +421,13 @@ def render(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_dir
             s0, s1, mode, span, new_audio = _speech_args(it, m, audio, assets)
             log(f"speech {it['id']} ({mode}): {s0:.2f}-{s1:.2f}s, lip sync {'on' if lips else 'off'}", a, "voice")
             wd = seg_dir / f"speech_{it['id']}_work"
+            if mode == "full":
+                q = _speech_full(it, audio, current, seg, wd, lips, crf_for(step - 1), _sub(progress, a, b))
+                current = seg
+                applied.append({"id": it["id"], "method": "voice+lipsync" if lips else "voice", "mode": "full"})
+                speech_qa.append({"av_offset_ms": 0.0})
+                qa_notes.append(q["note"])
+                continue
             replace_speech(current, s0, s1, new_audio, seg, lipsync=lips,
                            progress=_sub(progress, a, b), work_dir=wd, crf=crf_for(step - 1),
                            qa_dir=out_dir / "qa" / f"speech_{it['id']}", face_source=src, mode=mode, span=span)
@@ -449,9 +534,16 @@ def preview(project_dir: Path, plan: list[dict], assets: dict[str, Path], out_di
             from .speech import replace_speech
             wd = project_dir / "engine_cache" / f"speech_{_hash(it['momentId'], str(audio), audio.stat().st_size)}"
             s0, s1, mode, span, new_audio = _speech_args(it, m, audio, assets)
+            if mode == "full":
+                log(f"preview: {it['id']} is a full re-voice (whole-window lip sync is paid), no key frame; render it")
+                continue
             t_mid = (s0 + s1) / 2
             kd = out_dir / f"{m['id']}_speech"
-            r = replace_speech(src, s0, s1, new_audio, wd / "unused.mp4", lipsync=True, work_dir=wd,
+            import os
+            pm = (it.get("replace") or {}).get("lipsyncModel") or os.environ.get("RECAST_PREVIEW_LIPSYNC_MODEL")
+            pm = {"sync-2": "fal-ai/sync-lipsync/v2", "sync-3": "fal-ai/sync-lipsync/v3",
+                  "latentsync": "fal-ai/latentsync"}.get(pm, pm)
+            r = replace_speech(src, s0, s1, new_audio, wd / "unused.mp4", lipsync=True, work_dir=wd, model=pm,
                                progress=_sub(progress, a, b), keyframe=t_mid, keyframe_dir=kd, mode=mode, span=span)
             frames.append({"momentId": m["id"], "before": r["before"], "after": r["after"], "t": r["t"]})
         except Exception as e:  # noqa: BLE001

@@ -66,34 +66,102 @@ def cut_segment(video: Path, f0: int, n: int, out: Path) -> Path:
     return out
 
 
+def _submit_wait(model: str, args: dict, progress, seg: Path, expect_s_per_s: float = 70.0,
+                 pending: Path | None = None) -> dict:
+    """fal submit + status polling, so the job log shows a heartbeat ("kling: rendering 3m10s (~40%)"); the %
+    is time-based (a 10 s Kling O3 edit takes ~10 min, ~70 s per input second)."""
+    import time
+    import fal_client
+    from .video import probe as _probe
+    h = None
+    if pending is not None and pending.exists():  # a paid request from a run that died: fetch it, don't pay again
+        try:
+            h = fal_client.sync_client.get_handle(model, json.loads(pending.read_text())["request_id"])
+            h.status(with_logs=False)
+            if progress:
+                progress(0.1, "ai-edit", "resuming the earlier request (already paid)")
+        except Exception:  # noqa: BLE001
+            h = None
+    if h is None:
+        h = fal_client.submit(model, arguments=args)
+        if pending is not None:
+            pending.write_text(json.dumps({"request_id": h.request_id, "model": model}))
+    expect = max(60.0, expect_s_per_s * float(_probe(seg)["duration"]))
+    t0, last, name = time.time(), -1e9, model.split("/")[1].split("-")[0]
+    while True:
+        st = h.status(with_logs=False)
+        kind = type(st).__name__
+        el = time.time() - t0
+        if kind == "Completed":
+            break
+        if progress and el - last >= 20:
+            last = el
+            if kind == "Queued":
+                progress(0.1, "ai-edit", f"{name}: queued (position {getattr(st, 'position', '?')}), {el:.0f}s")
+            else:
+                pct = min(95, int(100 * el / expect))
+                progress(0.1 + 0.8 * pct / 100, "ai-edit", f"{name}: rendering {int(el // 60)}m{int(el % 60):02d}s (~{pct}%)")
+        time.sleep(5)
+    if progress:
+        progress(0.9, "ai-edit", f"{name}: done in {time.time() - t0:.0f}s")
+    return h.get()
+
+
 def run_video_edit(seg: Path, refs: list[Path], prompt: str, out_dir: Path, model: str = DEFAULT_MODEL,
-                   progress=None) -> Path:
-    key = _sha(seg.read_bytes(), *[Path(r).read_bytes() for r in refs], prompt, model)
+                   progress=None, elements: list[dict] | None = None) -> Path:
+    """elements (Kling): [{"frontal": Path, "refs": [Path, ...]}] -> @Element1..; refs -> @Image1.."""
+    elements = elements or []
+    el_bytes = [Path(e["frontal"]).read_bytes() + b"".join(Path(r).read_bytes() for r in e.get("refs", []))
+                for e in elements]
+    key = _sha(seg.read_bytes(), *[Path(r).read_bytes() for r in refs], prompt, model, *el_bytes)
     out = out_dir / f"{model.replace('/', '_')}_{key}.mp4"
     if out.exists():
         if progress:
             progress(0.5, "ai-edit", f"cached {model} result")
         return out
     load_env()
+    import time
     import fal_client
     import httpx
+    _upload = fal_client.upload_file
+
+    class fal_client:  # noqa: N801  (uploads retried: a connect timeout must not fail the stage)
+        @staticmethod
+        def upload_file(path):
+            for k in range(5):
+                try:
+                    return _upload(path)
+                except (httpx.TimeoutException, httpx.NetworkError):
+                    if k == 4:
+                        raise
+                    time.sleep(5 * (k + 1))
+        subscribe = staticmethod(__import__("fal_client").subscribe)
     if progress:
         progress(0.1, "ai-edit", f"uploading segment + {len(refs)} reference(s) to {model}")
     args: dict = {"prompt": prompt, "video_url": fal_client.upload_file(str(seg))}
     urls = [fal_client.upload_file(str(r)) for r in refs]
     if "kling-video" in model:
-        args.update({"image_urls": urls, "keep_audio": False})
+        args.update({"image_urls": urls or None, "keep_audio": False})
+        if elements:
+            args["elements"] = [{"frontal_image_url": fal_client.upload_file(str(e["frontal"])),
+                                 "reference_image_urls": [fal_client.upload_file(str(r)) for r in e.get("refs", [])]}
+                                for e in elements]
     elif "wan/v2.7" in model:
         args.update({"reference_image_url": urls[0] if urls else None, "resolution": "1080p", "audio_setting": "origin"})
     else:  # happy-wan / happy-horse style
         args.update({"reference_image_urls": urls, "resolution": "1080p"})
-    res = fal_client.subscribe(model, arguments={k: v for k, v in args.items() if v is not None}, with_logs=False)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res = _submit_wait(model, {k: v for k, v in args.items() if v is not None}, progress, seg,
+                       pending=out_dir / f"{out.stem}.pending.json")
     url = (res.get("video") or {}).get("url") or (res.get("videos") or [{}])[0].get("url")
     r = httpx.get(url, timeout=600, follow_redirects=True)
     r.raise_for_status()
     out_dir.mkdir(parents=True, exist_ok=True)
     out.write_bytes(r.content)
     (out_dir / f"{out.stem}.json").write_text(json.dumps({"model": model, "prompt": prompt, "refs": [str(x) for x in refs],
+                                                          "elements": [{"frontal": str(e["frontal"]),
+                                                                        "refs": [str(r) for r in e.get("refs", [])]}
+                                                                       for e in elements],
                                                           "segment": str(seg)}, indent=1))
     return out
 

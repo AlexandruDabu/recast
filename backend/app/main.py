@@ -323,4 +323,11 @@ try:
 except Exception as e:  # noqa: BLE001
     print("discover router not loaded:", repr(e), flush=True)
 
+# Create (CONTRACT §8): generated short videos for an artist's song
+try:
+    from .create import router as create_router
+    app.include_router(create_router)
+except Exception as e:  # noqa: BLE001
+    print("create router not loaded:", repr(e), flush=True)
+
 app.mount("/files", StaticFiles(directory=str(PROJECTS_DIR), follow_symlink=False), name="files")

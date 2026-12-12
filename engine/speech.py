@@ -265,7 +265,8 @@ def _tail_db(x: np.ndarray, sr: int) -> tuple[float, float, int]:
     return float(np.median(rel)), float(np.median(slopes)), len(rel)
 
 
-def room_match(new: np.ndarray, ref: np.ndarray, sr: int, wet: float | None = None, room_s: float = 0.25):
+def room_match(new: np.ndarray, ref: np.ndarray, sr: int, wet: float | None = None, room_s: float = 0.25,
+               gate_db: float = 0.5):
     """Put the dry TTS into the mic's room: convolve with a synthetic IR (exponential-decay noise, RT60 and
     level estimated from the original vocals' word-end tails, 4 ms pre-delay, darker than the direct sound).
     wet=None: pick the wet level whose word-end tails match the original's."""
@@ -275,7 +276,7 @@ def room_match(new: np.ndarray, ref: np.ndarray, sr: int, wet: float | None = No
     info = {"tail_ref_db": round(t_ref, 1), "tail_new_db": round(t_new, 1), "offsets": [n_ref, n_new]}
     # cloned voices already carry the room of the clone samples: only add room if the original's word ends
     # ring measurably longer than the new line's (>0.5 dB more tail at 30-80 ms); the wet search then matches it
-    if wet is None and (not np.isfinite(t_ref) or not np.isfinite(t_new) or t_ref <= t_new + 0.5):
+    if wet is None and (not np.isfinite(t_ref) or not np.isfinite(t_new) or t_ref <= t_new + gate_db):
         info["wet"] = 0.0
         return new, info
     rt60 = float(np.clip(-60.0 / s_ref, 0.15, 0.7)) if np.isfinite(s_ref) and s_ref < -20 else 0.3
@@ -1045,7 +1046,7 @@ def track_moles(grays: list[np.ndarray], lms: list[dict | None], fw: float, thr:
                     continue
                 if np.hypot(*(b[min(b)] - a[max(a)])) <= link * 1.5:
                     a.update(b)
-                    tracks.remove(b)
+                    tracks = [t for t in tracks if t is not b]  # identity: list.remove compares numpy arrays
                     merged = True
                     break
             if merged:

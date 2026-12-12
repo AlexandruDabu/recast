@@ -149,6 +149,28 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
 - MiniMax (fal voice-clone speech-02-hd + speech-2.8-hd, language_boost Romanian) is wired as preset "minimax"
   but not run: fal is locked again ("Exhausted balance").
 
+## Create (round 8, CONTRACT §8) — `app/create/`
+- Router `/api/create/songs*` (api.py), detached worker `python -m backend.app.create.worker <jobId>` (jobs in
+  `projects/_create/jobs/`), data `projects/_create/<songId>/` (song.json, song.mp3, scribe.json, features.json,
+  renders/<id>/{render.json, video.mp4, poster.jpg, contact.jpg, captions.ass, parts}).
+- analyze.py: Scribe lyrics -> lines (gap 0.45 s / 8 words / 4.2 s); librosa beats + BPM; hook = best 12/15/18 s
+  window on the beat grid by chroma self-similarity (recurrence matrix) 0.35 + energy 0.25 + lyric repetition
+  weighted by sung time 0.40, minus instrumental windows (< 45% sung) and windows not starting with a vocal line.
+  First version picked "Mhm mhm" + instrumental (filler repetition): fixed by the sung-time weighting.
+  Claude sonnet tags genre/mood/language.
+- concepts.py: Claude opus, N concepts across formats; backend snaps clips/cuts to bars, captions to beats
+  (±0.12 s), shots <= 4 s for pov-lyric, reaction = 4 s talk + <= 8 s drop (one Veo clip), estCost from fal prices.
+- spend.py: price from `api.fal.ai/v1/models/pricing` before every call (cached 1 h, 429 backoff), per-video cap
+  RECAST_CREATE_MAX_USD (4), total cap RECAST_CREATE_TOTAL_USD (10, all Create renders), ledger
+  `projects/_create/spend.json`; parallel calls reserve first. Render cost = ledger sum for that render.
+- render.py: pov-lyric (Veo 3.1 lite t2v 4 s shots, $0.80), reaction (nano-banana-pro still $0.15 + Veo 3.1 fast
+  i2v talk 4 s $0.60 + Veo 3.1 lite i2v drop 8 s $0.40 = $1.15; the spoken-line caption is re-timed from Scribe on
+  the talk clip), singing-ugc (still + OmniHuman v2 $0.105/s). ASS captions (Avenir Next bold, hook line top box,
+  lyrics lower-middle with pop-in; safe margins: top 170 px, bottom 400 px, right 110 px of 720x1280). Generated
+  clips on disk are reused on a re-run (re-edit costs $0).
+- Demo song `motans-poem` = The Motans feat. Irina Rimes "POEM" (most-viewed official video, ~82.9M; local demo only,
+  `python -m backend.app.create.seed`). Hook 56.0-71.3 s (the chorus "Fii poezie-n viața mea ..."), 123 BPM.
+
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers
   a long segment; splitting moments into appearances would make it cheaper.

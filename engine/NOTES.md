@@ -11,6 +11,8 @@ and can be re-run alone. Scratch and test outputs go in `projects/_engine/`.
 | `hero.py` | `make_hero_still` (fal image edit, n candidates, post-process, Claude vision judge, on-disk cache), `hero_from_image` (register an edited crop/full frame onto the shot) |
 | `speech.py` | `replace_speech`: demucs split, sentence or words splice (take pick, room-tone bed), fal lip sync, lower-face composite |
 | `ai_edit.py` | **AI video edit of a moving object** (stretch): cut segment, fal video-edit model with reference images (Kling O3 Pro, cached), temporal alignment, register/colour/grain, composite only inside the dilated SAM mask |
+| `repaint.py` | **full repaint of a moving object over a window** from chunked Kling edits (same element refs per chunk): per-chunk Viterbi alignment, seam on the most blurred overlap frame, crop-only registration/colour/grain, old-colour residue check with fill from the nearest good frame (moments affine + motion blur), composite over a separate base video, window-only output |
+| `speech_full.py` | speech mode **full**: whole vocal stem replaced (per-sentence pitch lift, EQ/band/dynamics/echo/LUFS matched to his stem, continuous room-tone bed, end fades), whole-clip lip sync (LatentSync / sync-2 / sync-3, model-specific args) with a block-wise, memmap-backed lower-face composite (detail restore + tone field) |
 | `api.py` | `render()` / `preview()` for the backend |
 
 ## How to run
@@ -238,3 +240,38 @@ weight on the slate box with AURUM (hero choice, not an engine artifact).
   patch from the nearest good frame by tracking it (with synthetic motion blur), or choose segments without fast
   swings. Files: `projects/_engine/bag/bag_kling.mp4` (full clip), `bag_kling_sbs.mp4` (1x src|out),
   `logo_strip.jpg`, `entry.jpg`, `exit2.jpg`.
+
+## Round 5: intro promo (bag repaint + full re-voice) and ai-video in api.render
+- **Bag repaint** (`repaint.py`, scratch `projects/_engine/intro_hero/`): 2 Kling O3 chunks (373+213, 575+192) with the
+  same element (front_1 + back_0 refs, nano-banana) composited over desk_v2: 0% purple left, seam at 577 (blurred
+  swing), frame 372 filled from 373. White-residue check gave false positives on the silver crimp: threshold 0.05
+  for AURUM, 0.25 in the generic path.
+- **Speech full** (`speech_full.py`): demucs over the clip, whole vocal replaced, pitch lift (<=2 st, 0.7 x gap) per
+  sentence, EQ/band/dynamics/room (gate 0.2 dB)/LUFS matched to HIS stem, room-tone bed, fades only for a whole-clip
+  window. `replace_full()` = api entry: cuts the window (PCM .mov), re-voices, lip-syncs, splices back.
+- **LatentSync drops the last N % 16 frames** (394 -> 384, 250 -> 240). The old code time-STRETCHED the short
+  result over the clip = lips from up to 7 frames earlier = warped/shrunk mouth, cheek seams (frames 110/170 of
+  promo10, rejected by QA). Fix: send the crop padded to a multiple of 16 (mirrored frames + silence), map result
+  frame i to frame i; resample only if a model changes fps (>20 % frame-count difference).
+- **track_moles crash**: `list.remove(dict)` compared numpy arrays -> remove by identity.
+- **ai-video in api.render** (`ai_video.py`, CONTRACT 4.2): SAM track from the backend's analysis (or fal SAM 3),
+  front/back in-shot refs (nano-banana-pro, $0.15 each), Kling chunks <=10 s, cover-lookup cache, clipOf projects
+  work in the parent's frames (selly-promo frame i = selly-intro frame 516+i), cost guard `confirmCost`, Kling
+  heartbeat lines in the job log, interrupted Kling requests resumed from `<result>.pending.json`.
+- fal prices checked with the pricing API: Kling O3 $0.14/s, nano-banana-pro $0.15/img, LatentSync $0.005/s,
+  sync-2 $3/min, SAM 3 video $0.005/16 frames; nano-banana-3 reports "1 unit" (unknown) -> not used for refs any more.
+- **Old-bag flash (promo10 frames 84-85 = source 600-601):** SAM 3 lost the bag on a blurred swing, the composite
+  passed the frame through. `repaint.fill_mask_gaps` now warps the neighbours' masks into interior gaps (<= 8 frames)
+  with DIS optical flow; frames where Kling left the object as it was (< 4 levels from the source in the mask) go to
+  the fill path; `ai_video` fails the item (QA gate) if any frame in the range still matches the source.
+- **Known case: loose pieces of the old product** outside the package (a purple Blue Chip in his free hand, promo10
+  frames 0-27). Kling only repaints inside the package mask. `loose.py` (generalised from the orchestrator's
+  fix_chip.py) tracks a MOVING magenta-brown blob outside the package (static desk items with the same colour are
+  rejected; a track that stops moving is cut), recolours it in Lab to the new bag's chip colour. Runs as an ai-video
+  post-step (`aiVideo.loosePieces`, default on). Not handled: pieces of other colours (biscuits, drinks).
+- **Lip sync choice (promo10, same audio, same frames):** LatentSync (fixed) clean but soft (lip HF 0.89), sync-2
+  crisp (1.18) but mouth half open in pauses (6.4 % face), sync-3 closest to him (0.91, pauses 2.3 %, speaking 4.6 vs
+  his 4.5). sync-3 is the render default (user decision); sync-2 via `replace.lipsyncModel` / preview env.
+- **Pitch lift off by default** (`pitch_cap` 0): the formant-preserving shift sounded robotic to the user.
+- nano-banana-pro with aspect_ratio "auto" followed the PACKSHOT's 3:4 and re-framed the shot (bag 2x bigger):
+  references now force the frame's own aspect ratio.

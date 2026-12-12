@@ -176,6 +176,7 @@ type PlanItem = { ...;                 // §1 fields, plus:
     trackPrompt?: string;              // SAM 3 noun phrase (default: from the moment title, e.g. "chips bag")
     refAssetIds?: string[];            // extra reference images (e.g. the back of the pack)
     whiteThr?: number;                 // residue check tuning (default 0.25)
+    loosePieces?: boolean;             // recolour loose old-product pieces outside the pack (default true)
   };
 };
 ```
@@ -184,7 +185,13 @@ type PlanItem = { ...;                 // §1 fields, plus:
 - Pipeline: SAM 3 mask track (the backend's `analysis/sam3_<prompt>*.json`, else fal SAM 3 on the window) →
   nano-banana-pro in-shot references: front = biggest view repainted into the asset, back = most different view
   ($0.15 each) → Kling O3 Pro v2v edit, chunks ≤ 10 s with 12-frame overlaps ($0.14/s of video sent) → frame
-  alignment, registration, colour, grain, residue fill, composite inside the dilated mask over the current video.
+  alignment, registration, colour, grain, residue fill, composite inside the dilated mask over the current video
+  → loose-piece recolour (a piece of the old product held outside the pack, e.g. a purple chip in the other hand).
+- **No source frames inside the item:** frames where SAM lost the object get a mask warped from the neighbours
+  (optical flow); frames where the model left the object unchanged are filled from neighbours. **QA gate:** if any
+  frame in the item's range still matches the source inside the object region, the item is dropped
+  (`skipped[].reason` = `ai-video failed: QA gate: N frame(s) still show the old object ...`) instead of shipping an
+  old-object flash.
 - **Cost guard:** estimate = $0.14 × seconds the object is on screen (+ $0.30 references, + $0.005/16 frames SAM 3
   if no track exists). Without `confirmCost: true` the item is skipped with
   `needs cost confirmation (~$X)` in `skipped[].reason` (+ `skipped[].estimateUsd`) and in the log; nothing is
@@ -500,9 +507,11 @@ type Song = {
   brief?: string;                            // who it's for, vibe, references (free text from the user)
   audience?: { scanIds?: string[]; discoverId?: string; summary?: string };
   concepts?: Concept[]; renders?: Render[];
+  summary?: string; source?: string; error?: string;   // backend extras: one-line song summary, upload/URL, failure
 };
 
-type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast";
+type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast"
+  | "skit" | "chaos-hook" | "caught-dancing";   // fun formats: the song is the payoff
 type Concept = {
   id: string; format: Format; title: string;
   hookLine: string;                          // on-screen text in the first second
@@ -512,10 +521,14 @@ type Concept = {
   shots: { start: number; end: number; prompt: string; model?: string }[];
   why: string;                               // why this format fits this audience
   estCost: number;                           // USD
+  spokenLine?: string;                       // reaction: the persona's line (first 4 s); then the song drops
+  drop?: number;                             // fun formats: song time (s, on a beat) where the song/chorus hits
 };
 type Render = {
   id: string; conceptId: string; status: "queued" | "running" | "done" | "failed"; jobId: string;
   video?: string; poster?: string; cost?: number; models?: string[]; error?: string;
+  contact?: string; length?: number; seconds?: number; createdAt?: string; finishedAt?: string;  // contact sheet (1 fps), video s, wall s
+  sync?: { freezeFrame: number; freezeSec: number; drop: number; impactSec: number };  // chaos-hook: freeze = drop
 };
 ```
 
@@ -529,3 +542,13 @@ type Render = {
 | GET | `/api/jobs/{jobId}` | as §2 |
 
 Spend: every fal call checks the price first and logs it; a render refuses above `RECAST_CREATE_MAX_USD` (default 4.00) per video.
+Backend notes: prices from the fal pricing API (cached 1 h); every charge in `projects/_create/spend.json`; all Create renders
+together stop at `RECAST_CREATE_TOTAL_USD` (default 10.00). Timing: captions are relative to the VIDEO start; for `reaction`
+the video is 4 s of the persona talking + the clip (≤ 8 s, one Veo clip), so the song starts at 4.0 s. Renderable now:
+`pov-lyric`, `reaction`, `singing-ugc`, `skit`, `chaos-hook`, `caught-dancing`.
+Fun formats (structure fixed by the backend): `skit` = 6 s setup with its own SFX + joke captions, then the song drops at
+`drop` with the payoff shot (≤ 8 s); `chaos-hook` = a chaotic shot with its own SFX, freeze-frame one frame before the
+impact (found from the crash transient), the song's strongest downbeat starts exactly on the freeze, then the calm
+aftermath (≤ 8 s); its captions are relative to the drop (shifted to the freeze at render); `caught-dancing` = 4 s calm
+with the song quiet "on the radio", the chorus hits at 4.0 s, 8 s dance + caught (one take from the calm shot's last
+frame), 12 s total. Lyric captions always come from the timed lyrics (not the model); the model writes only the jokes.
