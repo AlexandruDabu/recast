@@ -41,6 +41,15 @@ const ITEMS: Item[] = [
     compare: { before: "/demo/review/promo-source.mp4", after: "/demo/review/chio-bag-preview.mp4", pos: 50 },
   },
   {
+    id: "promo-final-ro",
+    title: "R1 · new Romanian script (\u201cDe Sărbători, AURUM mi-a trimis…\u201d) + sync-3 lips",
+    status: "rendering",
+    probe: "/demo/review/promo-final-ro.mp4",
+    what: "The R1 script you picked (his own way of talking, \u201cAltă viață.\u201d at the end), voice #3, sync-3 lips. Compare with v3b, which is in the Studio sample now; say the word and R1 replaces it.",
+    look: ["R1 or v3b for the Romanian cut?", "voice and lips together"],
+    compare: { before: "/demo/review/promo-final-v3b.mp4", after: "/demo/review/promo-final-ro.mp4", pos: 50 },
+  },
+  {
     id: "promo-final-v3a",
     title: "v3a · the AURUM ad with your pick: voice #3 + sync-3 lips",
     status: "rendering",
