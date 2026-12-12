@@ -2,6 +2,7 @@
 
 Before calling the engine, enabled speech/cta items with a newLine get their audio generated here
 (cloned creator voice, duration-fitted) and attached as planItem.asset.assetId; audio lives in the backend."""
+import os
 import shutil
 import traceback
 from pathlib import Path
@@ -10,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from . import assets as assets_mod
-from . import jobs, storage, voice
+from . import health, jobs, storage, voice
 from .jobs import Job, JobFailed
 from .models import PlanItem
 
@@ -55,8 +56,8 @@ def _audio_usable(a: dict | None, it: dict) -> bool:
         return True
     if (it.get("newLine") or "").strip() not in (a.get("text"), a.get("requestedText")):
         return False
-    # generated before line-fit existed: only reuse when it already fits
-    return bool(a.get("fit")) or a.get("durationSec", 0) <= a.get("targetSec", 1e9) * assets_mod.FIT_MAX
+    # generated with older delivery settings (fast speed-up, no takes) -> regenerate
+    return (a.get("fit") or {}).get("v", 1) >= assets_mod.VOICE_V
 
 
 def _use_audio(it: dict, a: dict) -> None:
@@ -89,9 +90,22 @@ def _ensure_voice_assets(job: Job, p: dict, plan: list[dict], frac0: float, frac
 
 
 def _fit_notes(plan: list[dict]) -> list[str]:
-    return [f"line fit {it['id']}: {it['fit']['durationSec']:.2f}s in a {it['fit']['slotSec']:.2f}s slot "
-            f"(x{it['fit']['ratio']:.2f}, {it['fit']['rewrites']} rewrite(s)){'' if it['fit'].get('ok') else ' STILL LONG'}"
-            for it in plan if it.get("enabled") and it.get("fit")]
+    out = []
+    for it in plan:
+        f = it.get("fit") if it.get("enabled") else None
+        if not f:
+            continue
+        line = (f"line fit {it['id']}: {f['durationSec']:.2f}s in a {f['slotSec']:.2f}s slot (x{f['ratio']:.2f}, "
+                f"{f['rewrites']} rewrite(s)){'' if f.get('ok') else ' STILL LONG'}")
+        v = f.get("voice")
+        if v:
+            line += (f"; voice {v['model']} stability {v['stability']} similarity {v['similarity_boost']} style "
+                     f"{v['style']} speaker boost {'on' if v['use_speaker_boost'] else 'off'}, speed {v['speed']:.2f}, "
+                     f"stitched to the sentences before/after")
+        if f.get("pick"):
+            line += f"; picked {f['pick']}"
+        out.append(line)
+    return out
 
 
 def _url(pid: str, path: str | Path, copy_dir: Path) -> str:
@@ -105,6 +119,36 @@ def _url(pid: str, path: str | Path, copy_dir: Path) -> str:
         shutil.copyfile(path, dst)
         rel = dst.resolve().relative_to(pdir)
     return storage.files_url(pid, str(rel))
+
+
+def _fal_guard(j: Job, render: dict | None, frac0: float, span: float):
+    """Engine progress callback that stops the whole worker on the first fal 'Exhausted balance' line
+    (the engine would otherwise try every fallback model and finish with the item skipped)."""
+    def cb(f, st, line):
+        if line and health.FAL_LOCKED_RE.search(str(line)):
+            _abort_fal(j, render)
+        j.progress(frac0 + span * f, st, line)
+    return cb
+
+
+def _abort_fal(j: Job, render: dict | None):
+    pid = j.project_id
+    msg = health.FAL_BALANCE_MSG
+    try:
+        if render is not None:
+            render.update(status="error", error=msg)
+            storage.save_render(pid, render)
+        storage.update_project(pid, status="analyzed")
+        j.data.update(status="error", error=msg, stage="error", finishedAt=storage.now_iso())
+        j.data["log"].append(f"ERROR {msg}")
+        j.save()
+        print(f"[render] {j.id}: {msg} -> worker stopped", flush=True)
+    finally:
+        os._exit(3)  # engine runs in-process: stop it now, the job + render records are already final
+
+
+def _fal_skips(res: dict) -> bool:
+    return any(health.FAL_LOCKED_RE.search(str(s.get("reason", ""))) for s in (res or {}).get("skipped") or [])
 
 
 def start(p: dict, plan, kind: str) -> dict:
@@ -135,7 +179,7 @@ def run_preview(j: Job, plan: list[dict]) -> dict:
     out_dir = storage.project_dir(pid) / "renders" / "previews" / j.id
     out_dir.mkdir(parents=True, exist_ok=True)
     frames = api.preview(storage.project_dir(pid), plan, assets_mod.asset_paths(pid), out_dir,
-                         lambda f, st, line: j.progress(0.3 + 0.7 * f, st, line))
+                         _fal_guard(j, None, 0.3, 0.7))
     res = [{"momentId": fr["momentId"], "before": _url(pid, fr["before"], out_dir),
             "after": _url(pid, fr["after"], out_dir)} for fr in frames or []]
     return {"frames": res}
@@ -154,7 +198,9 @@ def run_render(j: Job, plan: list[dict], rid: str) -> dict:
         render["plan"] = plan
         out_dir = storage.project_dir(pid) / "renders" / rid
         res = api.render(storage.project_dir(pid), plan, assets_mod.asset_paths(pid), out_dir,
-                         lambda f, st, line: j.progress(0.2 + 0.8 * f, st, line)) or {}
+                         _fal_guard(j, render, 0.2, 0.8)) or {}
+        if _fal_skips(res):
+            raise JobFailed(health.FAL_BALANCE_MSG)
         out = Path(res.get("output") or out_dir / "output.mp4")
         if not out.exists():
             raise JobFailed(f"engine finished but {out.name} is missing")

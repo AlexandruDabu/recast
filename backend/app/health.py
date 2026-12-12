@@ -1,4 +1,5 @@
 """GET /api/health: keys present + cheap reachability calls. Never returns key material."""
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -28,9 +29,29 @@ def _elevenlabs() -> dict:
             "characters": f"{d.get('character_count')}/{d.get('character_limit')}"}
 
 
+FAL_LOCKED_RE = re.compile(r"exhausted balance|user is locked", re.I)
+FAL_BALANCE_MSG = "fal balance exhausted: top up at fal.ai/dashboard/billing, then run it again"
+
+
+def fal_locked() -> str | None:
+    """Zero-cost probe: a sync call with an empty body is rejected with 403 when the account is locked
+    (exhausted balance) and with 422 (validation, nothing runs) when it is fine. -> lock reason or None."""
+    r = httpx.post("https://fal.run/fal-ai/sync-lipsync/v3", headers={"Authorization": f"Key {FAL_KEY}"},
+                   json={}, timeout=8)
+    if r.status_code == 403 and FAL_LOCKED_RE.search(r.text):
+        try:
+            return r.json().get("detail") or r.text[:200]
+        except ValueError:
+            return r.text[:200]
+    return None
+
+
 def _fal() -> dict:
     if not FAL_KEY:
         return {"ok": False, "error": "FAL_KEY missing"}
+    locked = fal_locked()
+    if locked:
+        return {"ok": False, "error": FAL_BALANCE_MSG, "detail": locked}
     r = httpx.get("https://api.fal.ai/v1/models/pricing?endpoint_id=fal-ai/flux/dev",
                   headers={"Authorization": f"Key {FAL_KEY}"}, timeout=8)
     return {"ok": r.status_code == 200, "status": r.status_code}

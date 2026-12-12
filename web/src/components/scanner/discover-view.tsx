@@ -26,7 +26,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { api, ApiError, type Job } from "@/lib/api";
 import {
   compact,
-  DEMO_DISCOVER_QUERY,
+  CREATOR_STYLES,
+  DISCOVER_PRESETS,
   FOLLOWER_TIERS,
   SAMPLE_DISCOVER,
   type CreatorHit,
@@ -56,6 +57,8 @@ const fitTone = (s: number) => (s >= 80 ? "text-primary" : s >= 60 ? "text-amber
 
 const EMPTY_QUERY: DiscoverQuery = {
   product: "",
+  creatorBrief: "",
+  creatorStyles: [],
   audience: "",
   country: "RO",
   languages: ["ro"],
@@ -132,6 +135,10 @@ export function DiscoverView() {
   const run = async () => {
     if (!q.product.trim() || !q.platforms.length) {
       toast.error("Describe the product and pick at least one platform.");
+      return;
+    }
+    if (!q.creatorBrief?.trim() && !q.creatorStyles?.length) {
+      toast.error("Tell us which creators you want: write a brief or pick a style.");
       return;
     }
     setRunning(true);
@@ -222,11 +229,6 @@ function QueryBuilder({
     <Frame
       index="01"
       label="who are you looking for"
-      actions={
-        <button type="button" onClick={() => setQ(DEMO_DISCOVER_QUERY)} className="label-mono text-[9.5px] text-primary/70 hover:text-primary">
-          aurum demo
-        </button>
-      }
     >
       <form
         className="space-y-4 p-4"
@@ -235,14 +237,64 @@ function QueryBuilder({
           onRun();
         }}
       >
-        <Field label="product & brand">
+        <div>
+          <div className="label-mono mb-1.5 text-[9.5px] text-muted-foreground">samples</div>
+          <div className="flex flex-wrap gap-1.5">
+            {DISCOVER_PRESETS.map((p) => {
+              const on = q.product === p.query.product;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => setQ(p.query)}
+                  className={cn(
+                    "rounded-sm border px-2 py-1 text-left transition-colors",
+                    on ? "border-primary/60 bg-primary/10" : "border-border hover:border-primary/40",
+                  )}
+                >
+                  <span className="label-mono block text-[8.5px] text-muted-foreground">{p.kind}</span>
+                  <span className={cn("block text-[12px]", on ? "text-primary" : "text-foreground")}>{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <Field label="product & brand · what it is and what it does">
           <Textarea
             value={q.product}
             onChange={(e) => set("product", e.target.value)}
             rows={3}
-            placeholder="What you sell, the tone you want, what the campaign is for."
+            placeholder="e.g. BibleChat: AI Bible study app. Ask questions about scripture, daily verses, guided prayer. Goal: installs."
             className="resize-none text-[12.5px]"
           />
+        </Field>
+        <Field label="creators you want · style, tone, formats">
+          <Textarea
+            value={q.creatorBrief ?? ""}
+            onChange={(e) => set("creatorBrief", e.target.value)}
+            rows={3}
+            placeholder="e.g. stand-up comedians and sketch creators who joke about money; comfortable doing an ad inside a sketch; no finance gurus."
+            className="resize-none text-[12.5px]"
+          />
+          <div className="mt-2 flex flex-wrap gap-1">
+            {CREATOR_STYLES.map((st) => {
+              const on = (q.creatorStyles ?? []).includes(st);
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => set("creatorStyles", toggle(q.creatorStyles, st))}
+                  className={cn(
+                    "rounded-sm border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors",
+                    on ? "border-primary/60 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {on ? "✓ " : "+ "}
+                  {st}
+                </button>
+              );
+            })}
+          </div>
         </Field>
         <Field label="target audience">
           <Textarea
@@ -842,13 +894,19 @@ function HitDetail({ h }: { h: CreatorHit }) {
               {t}
             </span>
           ))}
-          {h.pastSponsors.map((s) => (
+          {[...new Set([...h.pastSponsors, ...(h.pastBrands ?? [])])].map((s) => (
             <span key={s} className="rounded-[3px] border border-amber/40 bg-amber/10 px-1.5 py-0.5 font-mono text-[10px] text-amber">
               ad · {s}
             </span>
           ))}
         </div>
         <div className="space-y-0.5 font-mono text-[10.5px] text-muted-foreground">
+          {h.styleFit != null && <div>style fit › {h.styleFit}/100 against your creator brief</div>}
+          {h.promoPosts != null && (
+            <div>
+              paid promos › {h.promoPosts} of last {h.sampled || h.recent.length} posts
+            </div>
+          )}
           {h.audienceEst && <div>audience (est.) › {h.audienceEst}</div>}
           <div>
             metrics › {h.verified ? `${h.metricsSource} · last ${h.sampled} posts` : "not available for this account"}

@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import httpx
 
-from . import jobs, media, storage, voice
+from . import health, jobs, media, storage, voice
 from .config import FAL_KEY
 from .jobs import Job, JobFailed
 from .models import clean
@@ -78,8 +78,12 @@ def start_generate(p: dict, plan_item_id: str, prompt: str | None, client_plan: 
     return job.public()
 
 
-FIT_MAX = 1.10   # engine trims anything >15% over; we aim for <=10% over the slot
+FIT_MAX = 1.10      # engine trims anything >15% over; we aim for <=10% over the slot
+FIT_MIN = 0.85
+FIT_TRIGGER = 1.05  # rewrite as soon as the line can't fit at the capped speed (don't lean on speed-up)
 FIT_REWRITES = 2
+TAKES = 3
+VOICE_V = 2         # generated audio from older delivery settings is regenerated at render time
 
 
 def _sync_plan_line(pid: str, item_id: str, requested: str, final: str, fit: dict) -> None:
@@ -94,9 +98,15 @@ def _sync_plan_line(pid: str, item_id: str, requested: str, final: str, fit: dic
 
 
 def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> dict:
-    """newLine -> cloned-voice audio that fits the moment's slot.
-    TTS (speed-fitted, max 1.2x); if still > slot x1.10, Claude rewrites the line shorter (tighter syllable target)
-    and we re-speak, up to FIT_REWRITES times. The final ratio goes on the asset and the plan item as `fit`."""
+    """newLine -> cloned-voice audio that fits the moment's slot and sounds like him.
+
+    Speed stays within voice.SPEED_MIN..SPEED_MAX (±8%); a line that can't fit at the cap is rewritten shorter by
+    Claude (max FIT_REWRITES). Request stitching passes the real sentences before/after the slot. TAKES takes are
+    generated; we keep the one that fits and whose pitch median/range is closest to the creator's original line.
+    Settings, takes and the pick reason go on the asset and plan item as `fit`."""
+    import random
+    from concurrent.futures import ThreadPoolExecutor as Pool
+
     from . import director
     requested = (prompt or item.get("newLine") or "").strip()
     if not requested:
@@ -104,49 +114,97 @@ def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> di
     job.progress(0.05, "voice", "preparing creator voice")
     vid, vname, cloned = voice.ensure_voice(p, job.log)
     slot = m["end"] - m["start"]
-    tl = p.get("transcript", [])
-    prev = " ".join(l["text"] for l in tl if l["end"] <= m["start"] + 0.05)[-300:]
-    nxt = " ".join(l["text"] for l in tl if l["start"] >= m["end"] - 0.05)[:300]
+    prev, nxt = voice.stitch_context(p, m)
+    ref = voice.reference_pitch(p, m)
+    if ref:
+        job.log(f"original line pitch: median {ref['f0Hz']:.0f} Hz, range {ref['rangeSt']:.1f} st ({ref['source']})")
     aid = storage.new_id("a")
-    out = _asset_dir(p["id"]) / f"{aid}.mp3"
-    job.progress(0.6, "tts", f"speaking {len(requested)} chars with {vname}")
-    text = requested
-    _, dur = voice.speak_fitted(vid, text, slot, out, job.log, language=voice.language_code(p, text),
-                                previous_text=prev, next_text=nxt)
-    job.log(f"audio {dur:.2f}s (slot {slot:.2f}s, x{dur / max(slot, 0.01):.2f})")
-    rewrites = 0
-    for k in range(FIT_REWRITES):
-        if slot <= 0 or dur <= slot * FIT_MAX:
-            break
+    adir = _asset_dir(p["id"])
+    out = adir / f"{aid}.mp3"
+    text, rewrites = requested, 0
+    rounds = []
+
+    def one(k: int, speed: float, seed: int) -> dict:
+        f = adir / f"_{aid}_r{rewrites}_t{k}.mp3"
+        voice.tts(vid, text, f, language=voice.language_code(p, text), speed=speed, previous_text=prev,
+                  next_text=nxt, seed=seed)
+        d = media.probe_audio_duration(f)
+        ps = voice.pitch_stats(f)
+        return {"path": f, "take": k + 1, "seed": seed, "speed": round(speed, 3), "durationSec": round(d, 2),
+                "ratio": round(d / max(slot, 0.01), 3), "f0Hz": ps and ps["f0Hz"], "rangeSt": ps and ps["rangeSt"],
+                "pitchDist": voice.pitch_distance(ps, ref)}
+
+    def rewrite(spoken: float) -> bool:
+        nonlocal text, rewrites
         syl = director._syll(text)
-        max_syl = max(3, int(syl * slot / dur * (0.95 - 0.05 * k)))
-        job.progress(0.75 + 0.1 * k, "fit", f"line too long (x{dur / slot:.2f}) -> rewrite to <= {max_syl} syllables")
+        max_syl = max(3, int(syl * slot / spoken * (0.95 - 0.05 * rewrites)))
+        job.progress(0.6 + 0.1 * rewrites, "fit", f"line can't fit at speed <= {voice.SPEED_MAX} "
+                     f"({spoken:.2f}s for {slot:.2f}s) -> rewrite to <= {max_syl} syllables")
         try:
-            new = director.shorten_line(p, m, text, max_syl, dur, slot)
+            new = director.shorten_line(p, m, text, max_syl, spoken, slot)
         except Exception as e:  # noqa: BLE001
             job.log(f"fit: rewrite failed ({type(e).__name__}: {str(e)[:120]})")
-            break
+            return False
         if not new or new == text:
-            break
-        tmp = out.with_name(f"{aid}_fit{k + 1}.mp3")
-        _, d2 = voice.speak_fitted(vid, new, slot, tmp, job.log, language=voice.language_code(p, new),
-                                   previous_text=prev, next_text=nxt)
-        rewrites += 1
-        job.log(f'fit #{k + 1}: "{new}" -> {d2:.2f}s (x{d2 / slot:.2f})')
-        if d2 < dur:
-            tmp.replace(out)
-            text, dur = new, d2
+            return False
+        text, rewrites = new, rewrites + 1
+        job.log(f'fit #{rewrites}: "{new}"')
+        return True
+
+    while True:
+        job.progress(0.3 + 0.1 * rewrites, "tts", f"speaking {len(text)} chars with {vname} (probe at speed 1.0)")
+        probe = one(0, 1.0, random.randint(1, 2**31))
+        natural = probe["durationSec"]
+        best_case = natural / voice.SPEED_MAX
+        if best_case > slot * FIT_TRIGGER and rewrites < FIT_REWRITES and rewrite(best_case):
+            probe["path"].unlink(missing_ok=True)
+            continue
+        speed = 1.0 if abs(natural / slot - 1) <= 0.04 else max(voice.SPEED_MIN, min(voice.SPEED_MAX, natural / slot))
+        job.progress(0.75, "tts", f"{TAKES} takes at speed {speed:.2f} (natural {natural:.2f}s, slot {slot:.2f}s)")
+        seeds = [random.randint(1, 2**31) for _ in range(TAKES)]
+        if speed == 1.0:
+            takes = [probe] + list(Pool(TAKES).map(lambda k: one(k, 1.0, seeds[k]), range(1, TAKES)))
         else:
-            tmp.unlink(missing_ok=True)
-    ratio = round(dur / max(slot, 0.01), 3)
-    fit = {"ratio": ratio, "durationSec": round(dur, 2), "slotSec": round(slot, 2), "rewrites": rewrites,
-           "ok": ratio <= FIT_MAX}
-    if text != requested:
-        job.log(f"fit: final line x{ratio:.2f} after {rewrites} rewrite(s)")
+            probe["path"].unlink(missing_ok=True)
+            takes = list(Pool(TAKES).map(lambda k: one(k, speed, seeds[k]), range(TAKES)))
+        rounds.append(takes)
+        for t in takes:
+            job.log(f"take {t['take']}: {t['durationSec']:.2f}s (x{t['ratio']:.2f}), pitch {t['f0Hz']} Hz / "
+                    f"{t['rangeSt']} st, dist {t['pitchDist']}")
+        fitting = [t for t in takes if FIT_MIN <= t["ratio"] <= FIT_MAX]
+        if not fitting and min(t["ratio"] for t in takes) > FIT_MAX and rewrites < FIT_REWRITES \
+                and rewrite(min(t["durationSec"] for t in takes)):
+            continue
+        break
+
+    takes = rounds[-1]
+    fitting = [t for t in takes if FIT_MIN <= t["ratio"] <= FIT_MAX]
+    if fitting:
+        pick = min(fitting, key=lambda t: (t["pitchDist"] if t["pitchDist"] is not None else 99, abs(t["ratio"] - 1)))
+        why = (f"take {pick['take']}/{len(takes)}: fits x{pick['ratio']:.2f}"
+               + (f"; pitch {pick['f0Hz']:.0f} Hz / range {pick['rangeSt']:.1f} st vs original {ref['f0Hz']:.0f} Hz / "
+                  f"{ref['rangeSt']:.1f} st (closest of {len(fitting)} fitting)" if ref and pick["f0Hz"] else ""))
+    else:
+        pick = min(takes, key=lambda t: abs(t["ratio"] - 1))
+        why = f"take {pick['take']}/{len(takes)}: none fit, closest duration x{pick['ratio']:.2f}"
+    pick["path"].replace(out)
+    for rs in rounds:
+        for t in rs:
+            if t is not pick:
+                t["path"].unlink(missing_ok=True)
+    dur = pick["durationSec"]
+    ratio = pick["ratio"]
+    fit = {"v": VOICE_V, "ratio": ratio, "durationSec": dur, "slotSec": round(slot, 2), "rewrites": rewrites,
+           "ok": ratio <= FIT_MAX, "pick": why,
+           "voice": {"model": voice.TTS_MODEL, **voice.VOICE_SETTINGS, "speed": pick["speed"],
+                     "stitching": {"previous": prev[-80:], "next": nxt[:80]}},
+           "original": ref, "takes": [{k: t[k] for k in ("take", "durationSec", "ratio", "f0Hz", "rangeSt", "pitchDist",
+                                                         "speed", "seed")} for t in takes]}
+    job.log(f"picked {why}")
     a = {"id": aid, "projectId": p["id"], "kind": "audio", "source": "generated",
          "url": storage.files_url(p["id"], f"assets/{out.name}"),
          "label": f"{'Cloned' if cloned else 'Stock'} voice · {m['title']}", "forMomentId": m["id"],
-         "planItemId": item["id"], "text": text, "durationSec": round(dur, 2), "targetSec": round(slot, 2),
+         "planItemId": item["id"], "text": text, "durationSec": dur, "targetSec": round(slot, 2),
          "voice": vname, "fit": fit, "createdAt": storage.now_iso()}
     if text != requested:
         a["requestedText"] = requested
@@ -186,12 +244,19 @@ def _source_crop(p: dict, m: dict, out: Path) -> tuple[Path, dict]:
 
 def _fal_run(model: str, args: dict) -> dict:
     import fal_client
-    return fal_client.subscribe(model, arguments=args, with_logs=False)
+    try:
+        return fal_client.subscribe(model, arguments=args, with_logs=False)
+    except Exception as e:  # noqa: BLE001
+        if health.FAL_LOCKED_RE.search(str(e)):
+            raise JobFailed(health.FAL_BALANCE_MSG) from e
+        raise
 
 
 def _gen_images(job: Job, p: dict, item: dict, m: dict, prompt: str | None, n: int = 4) -> dict:
     if not FAL_KEY:
         raise JobFailed("FAL_KEY missing")
+    if health.fal_locked():
+        raise JobFailed(health.FAL_BALANCE_MSG)
     import fal_client
     pid = p["id"]
     adir = _asset_dir(pid)
@@ -218,6 +283,8 @@ def _gen_images(job: Job, p: dict, item: dict, m: dict, prompt: str | None, n: i
     job.progress(0.25, "generate", f"{IMAGE_MODEL}: {n} options")
     try:
         res = _fal_run(IMAGE_MODEL, args)
+    except JobFailed:
+        raise
     except Exception as e:  # noqa: BLE001
         job.log(f"{IMAGE_MODEL} failed ({type(e).__name__}: {str(e)[:120]}); trying {IMAGE_MODEL_FALLBACK}")
         args.pop("resolution", None)

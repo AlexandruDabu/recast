@@ -202,7 +202,12 @@ export type Platform = "youtube" | "tiktok" | "instagram";
 export type Range = [number | null, number | null];
 
 export type DiscoverQuery = {
+  /** what you sell and what it does (price, goal of the campaign) */
   product: string;
+  /** the creators you want: content style, tone, formats, paid-promo experience, things to avoid */
+  creatorBrief?: string;
+  /** quick style tags from the chips (also folded into the brief by the backend) */
+  creatorStyles?: string[];
   audience: string;
   ageRange?: [number, number];
   country: string;
@@ -242,6 +247,11 @@ export type CreatorHit = {
   metricsSource: "youtube-api" | "yt-dlp" | "apify" | "none";
   verified: boolean;
   fit: number;
+  /** 0–100: how well their content style matches the creator brief */
+  styleFit?: number | null;
+  /** recent posts that look like paid promos (#ad, #publicitate, paid-partnership, tagged brands) */
+  promoPosts?: number | null;
+  pastBrands?: string[];
   why: string;
   reasons: string[];
   risks: string[];
@@ -263,10 +273,22 @@ export type DiscoverResult = {
   rejected: { handle: string; platform: Platform; reason: string }[];
 };
 
-export const DEMO_DISCOVER_QUERY: DiscoverQuery = {
-  product: "AURUM: premium dessert brand launching in Romania. Desserts for sharing: mousse, panna cotta, macarons, cheesecake.",
-  audience: "18–34, fun and family-friendly, into food, lifestyle and comedy",
-  ageRange: [18, 34],
+export const CREATOR_STYLES = [
+  "UGC-style",
+  "already does paid promos",
+  "funny / sketches",
+  "stand-up comedians",
+  "talking head",
+  "reviews & taste tests",
+  "tutorials / how-to",
+  "aesthetic / ASMR",
+  "family-friendly",
+  "faith-based",
+] as const;
+
+export type DiscoverPreset = { key: string; kind: string; label: string; query: DiscoverQuery };
+
+const base: Omit<DiscoverQuery, "product" | "audience"> = {
   country: "RO",
   languages: ["ro"],
   platforms: ["tiktok", "instagram"],
@@ -278,6 +300,88 @@ export const DEMO_DISCOVER_QUERY: DiscoverQuery = {
   sponsorFriendly: true,
   limit: 20,
 };
+
+export const DISCOVER_PRESETS: DiscoverPreset[] = [
+  {
+    key: "aurum",
+    kind: "food",
+    label: "AURUM desserts",
+    query: {
+      ...base,
+      product: "AURUM: premium dessert brand launching in Romania. Desserts for sharing: mousse, panna cotta, macarons, cheesecake. Goal: awareness and first purchase in supermarkets.",
+      creatorBrief:
+        "Food creators who taste and review desserts on camera, home bakers and recipe makers, and family-friendly comedy creators who eat on camera. Ideally they already do paid collabs that feel natural (taste tests, honest-review format). No pranks or shock content.",
+      creatorStyles: ["reviews & taste tests", "already does paid promos", "family-friendly"],
+      audience: "18–34, fun and family-friendly, into food, lifestyle and comedy",
+      ageRange: [18, 34],
+    },
+  },
+  {
+    key: "biblechat",
+    kind: "mobile app",
+    label: "BibleChat",
+    query: {
+      ...base,
+      product: "BibleChat: AI Bible study app for iOS and Android. Ask questions about scripture, get daily verses, devotionals and guided prayer. Freemium with a subscription. Goal: app installs.",
+      creatorBrief:
+        "Christian faith creators: daily devotionals, worship, Bible journaling, faith and family life, wholesome Christian comedy. Talking-head or UGC-style app walkthroughs (\"I asked an AI about…\"). Warm, sincere tone; ideally they have promoted an app before.",
+      creatorStyles: ["faith-based", "talking head", "UGC-style", "already does paid promos"],
+      audience: "18–45, Christian, faith and family, US",
+      ageRange: [18, 45],
+      country: "US",
+      languages: ["en"],
+      followers: [10_000, 2_000_000],
+      exclude: ["alcohol", "gambling", "politics"],
+    },
+  },
+  {
+    key: "blankets",
+    kind: "home goods",
+    label: "Hygge & Co. blankets",
+    query: {
+      ...base,
+      product: "Hygge & Co.: chunky-knit and weighted blankets, handmade in Romania, 290–590 lei. Winter launch, sold online. Goal: sales through a personal discount code.",
+      creatorBrief:
+        "Cozy home and lifestyle creators: home decor, cozy night in, morning and evening routines, unboxings and ASMR, moms and couples at home. Natural UGC-style product demos with warm, aesthetic visuals. They should have run discount-code promos before.",
+      creatorStyles: ["UGC-style", "aesthetic / ASMR", "already does paid promos"],
+      audience: "22–40, mostly women, home and lifestyle",
+      ageRange: [22, 40],
+      followers: [5_000, 1_000_000],
+    },
+  },
+  {
+    key: "moneta",
+    kind: "fintech app",
+    label: "Moneta budgeting",
+    query: {
+      ...base,
+      product: "Moneta: budgeting app that splits your salary into spending pots and roasts you when you overspend. Free, made in Romania. Launch campaign, goal: installs.",
+      creatorBrief:
+        "Comedy creators: stand-up comedians, sketch and skit creators, relatable jokes about salary day, rent and adulting. They must be genuinely funny and comfortable doing an ad inside a sketch. No finance gurus, no crypto, no get-rich content.",
+      creatorStyles: ["stand-up comedians", "funny / sketches"],
+      audience: "20–30, students and people in their first jobs",
+      ageRange: [20, 30],
+      exclude: ["alcohol", "gambling", "crypto"],
+    },
+  },
+  {
+    key: "pulse",
+    kind: "snack",
+    label: "Pulse protein bars",
+    query: {
+      ...base,
+      product: "Pulse: high-protein bars with real ingredients and no added sugar, in 4 flavours, sold in gyms and online. Goal: trial with a free-sample code.",
+      creatorBrief:
+        "Fitness creators: gym routines, what I eat in a day, running and calisthenics, real transformation stories. UGC-style taste tests and honest reviews. Avoid extreme dieting, steroids or supplement-scam vibes.",
+      creatorStyles: ["reviews & taste tests", "UGC-style", "talking head"],
+      audience: "18–35, gym-goers and runners",
+      ageRange: [18, 35],
+      followers: [10_000, 2_000_000],
+    },
+  },
+];
+
+export const DEMO_DISCOVER_QUERY: DiscoverQuery = DISCOVER_PRESETS[0].query;
 
 const sampleHit = (i: number, p: Partial<CreatorHit>): CreatorHit => ({
   id: `sample:${i}`,

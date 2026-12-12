@@ -261,3 +261,9 @@ Disk: `projects/_discover/<id>.json` (+ cache of channel/profile metrics in `pro
 
 ### Line fit (backend round 2)
 `PlanItem.fit?` and audio `Asset.fit?`: `{ ratio, durationSec, slotSec, rewrites, ok }`. ratio = spoken / slot. TTS speeds up to 1.2x; if still > slot x1.10 the Director rewrites the line shorter (max 2), shortest kept. `newLine` in the render plan is the line actually spoken. Also echoed in `qa.notes`.
+
+### Discover: creator brief (round 2)
+`DiscoverQuery` gains two optional fields next to `product`:
+- `creatorBrief?: string`: free text describing the creators wanted (content style, tone, formats, paid-promo experience, what to avoid).
+- `creatorStyles?: string[]`: quick tags from the UI: "UGC-style", "already does paid promos", "funny / sketches", "stand-up comedians", "talking head", "reviews & taste tests", "tutorials / how-to", "aesthetic / ASMR", "family-friendly", "faith-based".
+The backend uses them to plan searches (hashtags and phrases for the style) and to score style fit. `CreatorHit.reasons` should cite the style match. Paid-promo experience comes from evidence: #ad, #sponsored, "colaborare", "publicitate", "partener", tagged brands.

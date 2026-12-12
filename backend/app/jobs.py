@@ -141,8 +141,26 @@ def get(job_id: str) -> dict | None:
         if j2 and j2.get("status") == "running":
             j2.update(status="error", error="worker process died; see jobs/<id>.log")
             storage.write_json(path, j2)
+            _settle_render(j2)
         j = j2 or j
     return j
+
+
+def _settle_render(j: dict) -> None:
+    """A render worker that died leaves its Render record 'running' and the project 'rendering': close both."""
+    rid = (j.get("result") or {}).get("renderId")
+    pid = j.get("projectId")
+    if j.get("kind") != "render" or not pid:
+        return
+    if rid:
+        rp = storage.project_dir(pid) / "renders" / rid / "render.json"
+        r = storage.read_json(rp)
+        if r and r.get("status") in ("queued", "running"):
+            r.update(status="error", error=j.get("error"))
+            storage.write_json(rp, r)
+    p = storage.load_project(pid)
+    if p and p.get("status") == "rendering":
+        storage.update_project(pid, status="analyzed")
 
 
 def _alive(pid: int | None) -> bool:

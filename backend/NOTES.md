@@ -40,10 +40,21 @@ A job whose worker died is reported as `error` on the next GET. The Director cal
 - `app/voice.py` ElevenLabs instant voice clone from Demucs-cleaned speech of all projects of the same creator
   (~79 s for @selly), cached in `projects/<id>/voice.json` + `projects/_voices/<creator>.json` (no duplicates);
   stock voice fallback when `can_use_instant_voice_cloning` is false.
-- **Line fit** (`assets._gen_voice`, used by generate and by render): TTS speed-fitted (≤1.2×); if the audio is still
-  > slot × 1.10, `director.shorten_line` (Opus) rewrites it to a tighter syllable target and we re-speak, max 2 rewrites,
-  keeping the shortest. Result `fit: {ratio, durationSec, slotSec, rewrites, ok}` goes on the audio asset, on the plan
-  item (render plan + plan.json, with `newLine` = what is actually spoken) and as a `line fit …` line in `qa.notes`.
+- **Voice delivery + line fit** (`assets._gen_voice`, used by generate and by render). Sped-up clones sound
+  synthetic, so: speed capped to 0.92–1.08; a probe at speed 1.0 measures the natural duration and if the line can't
+  fit at 1.08 (> slot ×1.05) `director.shorten_line` (Opus) rewrites it shorter first (max 2 rewrites). Settings:
+  `eleven_multilingual_v2` (v3 has no request stitching), stability 0.4, similarity 0.9, style 0.2, speaker boost;
+  `previous_text`/`next_text` = the transcript sentence(s) right before / after the slot. 3 takes (random seeds) →
+  keep the one that fits (x0.85–1.10) and whose pitch median + range (numpy YIN, `voice.pitch_stats`) is closest to
+  the creator's original line (Demucs vocals from the clone step; cached in `analysis/pitch_<moment>.json`).
+  `fit: {v:2, ratio, durationSec, slotSec, rewrites, ok, pick, voice{model, settings, speed, stitching}, original,
+  takes[]}` goes on the audio asset, the plan item (render plan + plan.json; `newLine` = what is spoken) and a
+  `line fit …` line in `qa.notes`. Audio from older settings (no `fit.v` 2) is regenerated at render time.
+- **fal balance**: `health.fal_locked()` is a zero-cost probe (sync call with an empty body: 403 "Exhausted balance"
+  when locked, 422 otherwise); `/api/health` shows `services.fal=false` with the reason. Image generation checks it
+  first; preview/render watch the engine's log lines and on the first "Exhausted balance" mark job + render as
+  error `fal balance exhausted: …` and stop the worker (no fallback-model loop). A dead render worker also closes its
+  Render record and resets the project status.
 - `app/render.py` preview/render jobs → `engine.api.preview/render` (reloaded per job). Before calling the engine it
   voices every enabled speech/cta item with a newLine and sets `asset.assetId` (audio lives in backend; a generated
   audio is reused only if it is for the same line and fitted). If `engine.api` is not importable the job fails with a

@@ -10,8 +10,8 @@ const VARIANTS = {
     title: "Different products.",
     after: "/demo/selly-outro-newset.mp4",
     pos: 22,
-    body: "Six boxed desserts become a breakfast spread: sourdough, croissants, fresh orange juice, a two-tier strawberry cake, berries and honey. New objects in a new layout, with the plant wall rebuilt where the boxes used to stand, for all 1,089 frames.",
-    checks: ["6 boxed products out · 7 real props in", "wall rebuilt where the old boxes stood", "his hand passes behind the cake, in front of the wall"],
+    body: "Six boxed desserts become a breakfast spread: a two-tier strawberry cake, a crate of oranges, coffee beans, sourdough and croissants, fresh juice, berries and honey. The new layout is planned around his hands, so every wave stays live, for all 1,089 frames.",
+    checks: ["6 boxed products out · 9 real props in", "his hands never pass through a prop", "wall rebuilt where the old boxes stood"],
   },
   rebrand: {
     tab: "rebrand",

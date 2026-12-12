@@ -123,17 +123,23 @@ def ensure_voice(p: dict, log) -> tuple[str, str, bool]:
     return vid, name, True
 
 
+# Delivery: cloned voices sound synthetic when sped up, so speed stays within ±8% and long lines get rewritten.
+VOICE_SETTINGS = {"stability": 0.4, "similarity_boost": 0.9, "style": 0.2, "use_speaker_boost": True}
+SPEED_MIN, SPEED_MAX = 0.92, 1.08
+
+
 def tts(voice_id: str, text: str, out: Path, *, language: str = "", speed: float = 1.0,
-        previous_text: str = "", next_text: str = "") -> Path:
+        previous_text: str = "", next_text: str = "", seed: int | None = None) -> Path:
     body = {"text": text, "model_id": TTS_MODEL,
-            "voice_settings": {"stability": 0.45, "similarity_boost": 0.9, "style": 0.25, "use_speaker_boost": True,
-                               "speed": round(max(0.7, min(1.2, speed)), 3)}}
+            "voice_settings": {**VOICE_SETTINGS, "speed": round(max(SPEED_MIN, min(SPEED_MAX, speed)), 3)}}
     if language:
         body["language_code"] = language
-    if previous_text:
+    if previous_text:  # request stitching: prosody continues the real sentence before / after the slot
         body["previous_text"] = previous_text[-400:]
     if next_text:
         body["next_text"] = next_text[:400]
+    if seed is not None:
+        body["seed"] = int(seed)
     r = httpx.post(f"{API}/text-to-speech/{voice_id}?output_format=mp3_44100_128", headers=_h(), json=body, timeout=120)
     if r.status_code >= 400 and "language_code" in body:
         body.pop("language_code")
@@ -145,15 +151,101 @@ def tts(voice_id: str, text: str, out: Path, *, language: str = "", speed: float
 
 
 def speak_fitted(voice_id: str, text: str, target: float, out: Path, log, **kw) -> tuple[Path, float]:
-    """TTS, then one speed-corrected retry if the duration misses the target by >6%."""
+    """TTS, then one speed-corrected retry (within SPEED_MIN..SPEED_MAX) if the duration misses by >4%."""
     tts(voice_id, text, out, **kw)
     d = media.probe_audio_duration(out)
-    if target > 0 and abs(d - target) / target > 0.06:
-        speed = max(0.7, min(1.2, d / target))
+    if target > 0 and abs(d - target) / target > 0.04:
+        speed = max(SPEED_MIN, min(SPEED_MAX, d / target))
         log(f"tts: {d:.2f}s vs target {target:.2f}s -> retry at speed {speed:.2f}")
         tts(voice_id, text, out, speed=speed, **kw)
         d = media.probe_audio_duration(out)
     return out, d
+
+
+def stitch_context(p: dict, m: dict) -> tuple[str, str]:
+    """(previous_text, next_text): the transcript sentence(s) right before the slot and the one right after."""
+    tl = p.get("transcript", [])
+    before = [l["text"] for l in tl if l["end"] <= m["start"] + 0.05]
+    prev = before[-1] if before else ""
+    if before and len(prev) < 60 and len(before) > 1:
+        prev = before[-2] + " " + prev
+    after = [l["text"] for l in tl if l["start"] >= m["end"] - 0.05]
+    return prev, (after[0] if after else "")
+
+
+# ------------------------------------------------------------------ pitch (YIN, numpy only)
+
+def _pcm(path: Path, t0: float | None = None, t1: float | None = None, sr: int = 16000):
+    import numpy as np
+    cmd = [FFMPEG, "-v", "error"]
+    if t0 is not None:
+        cmd += ["-ss", f"{t0:.3f}"]
+    if t1 is not None:
+        cmd += ["-t", f"{max(0.05, t1 - (t0 or 0)):.3f}"]
+    cmd += ["-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
+    r = subprocess.run(cmd, capture_output=True, timeout=120)
+    return np.frombuffer(r.stdout, dtype=np.float32).copy()
+
+
+def pitch_stats(path: Path, t0: float | None = None, t1: float | None = None) -> dict | None:
+    """Median f0 (Hz) and range (p90-p10, semitones) of the voiced frames. YIN, 40 ms window, 10 ms hop."""
+    import numpy as np
+    sr, W, hop, tmin, tmax = 16000, 640, 160, 16000 // 400, 16000 // 65
+    x = _pcm(path, t0, t1, sr)
+    if len(x) < W + tmax + hop:
+        return None
+    n = (len(x) - W - tmax) // hop
+    idx = np.arange(n) * hop
+    rms = np.array([np.sqrt(np.mean(x[i:i + W] ** 2)) for i in idx])
+    gate = 0.12 * np.percentile(rms, 95)
+    taus = np.arange(1, tmax + 1)
+    f0 = []
+    for i, e in zip(idx, rms):
+        if e < gate:
+            continue
+        fr = x[i:i + W + tmax]
+        seg = fr[:W]
+        d = np.array([np.sum((seg - fr[t:t + W]) ** 2) for t in taus])
+        cm = d * taus / np.maximum(np.cumsum(d), 1e-12)
+        cand = np.where(cm[tmin - 1:] < 0.15)[0]
+        if not len(cand):
+            continue
+        k = cand[0] + tmin - 1
+        while k + 1 < len(cm) and cm[k + 1] < cm[k]:
+            k += 1
+        if 0 < k < len(cm) - 1:  # parabolic interpolation
+            a, b, c = cm[k - 1], cm[k], cm[k + 1]
+            off = 0.5 * (a - c) / max(a - 2 * b + c, 1e-12)
+        else:
+            off = 0.0
+        f0.append(sr / (taus[k] + off))
+    if len(f0) < 10:
+        return None
+    st = 12 * np.log2(np.array(f0) / 100.0)
+    return {"f0Hz": round(float(100 * 2 ** (np.median(st) / 12)), 1), "medSt": round(float(np.median(st)), 2),
+            "rangeSt": round(float(np.percentile(st, 90) - np.percentile(st, 10)), 2), "voiced": len(f0)}
+
+
+def pitch_distance(a: dict | None, ref: dict | None) -> float | None:
+    if not a or not ref:
+        return None
+    return round(abs(a["medSt"] - ref["medSt"]) + 0.5 * abs(a["rangeSt"] - ref["rangeSt"]), 2)
+
+
+def reference_pitch(p: dict, m: dict) -> dict | None:
+    """Pitch of the creator's original line (Demucs vocals if the voice clone left them, else the raw audio)."""
+    pdir = storage.project_dir(p["id"])
+    cache = pdir / "analysis" / f"pitch_{m['id']}.json"
+    got = storage.read_json(cache)
+    if got and got.get("start") == m["start"] and got.get("end") == m["end"]:
+        return got.get("stats")
+    vocals = PROJECTS_DIR / "_voices" / _creator_key(p) / p["id"] / "htdemucs" / "audio" / "vocals.wav"
+    src = vocals if vocals.exists() else pdir / "audio.mp3"
+    stats = pitch_stats(src, m["start"], m["end"])
+    if stats:
+        stats["source"] = "demucs vocals" if src == vocals else "raw audio"
+    storage.write_json(cache, {"start": m["start"], "end": m["end"], "stats": stats})
+    return stats
 
 
 def language_code(p: dict, text: str) -> str:
