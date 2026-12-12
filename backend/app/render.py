@@ -47,23 +47,51 @@ def _validate_plan(p: dict, plan) -> list[dict]:
     return out
 
 
+def _audio_usable(a: dict | None, it: dict) -> bool:
+    """An audio asset can voice this item: uploads always; generated ones must be for this exact line and fitted."""
+    if not a or a.get("kind") != "audio":
+        return False
+    if a.get("source") != "generated":
+        return True
+    if (it.get("newLine") or "").strip() not in (a.get("text"), a.get("requestedText")):
+        return False
+    # generated before line-fit existed: only reuse when it already fits
+    return bool(a.get("fit")) or a.get("durationSec", 0) <= a.get("targetSec", 1e9) * assets_mod.FIT_MAX
+
+
+def _use_audio(it: dict, a: dict) -> None:
+    it["asset"] = {"kind": "generate", "label": a["label"], "assetId": a["id"]}
+    if a.get("source") == "generated" and a.get("text"):
+        it["newLine"] = a["text"]  # what is actually spoken (may be the fitted rewrite)
+    if a.get("fit"):
+        it["fit"] = a["fit"]
+
+
 def _ensure_voice_assets(job: Job, p: dict, plan: list[dict], frac0: float, frac1: float) -> None:
     moments = {m["id"]: m for m in p["moments"]}
     todo = [it for it in plan if it.get("enabled") and it.get("newLine") and moments[it["momentId"]]["lane"] in ("speech", "cta")]
     have = {a["id"]: a for a in storage.load_assets(p["id"])}
     for k, it in enumerate(todo):
-        aid = (it.get("asset") or {}).get("assetId")
-        if aid and have.get(aid, {}).get("kind") == "audio":
-            continue
-        cached = next((a for a in have.values() if a.get("kind") == "audio" and a.get("planItemId") == it["id"]
-                       and a.get("text") == it["newLine"]), None)
-        if cached:
-            it["asset"] = {"kind": "generate", "label": cached["label"], "assetId": cached["id"]}
-            continue
-        job.progress(frac0 + (frac1 - frac0) * k / max(1, len(todo)), "voice", f"voicing {it['momentId']}")
-        res = assets_mod._gen_voice(job, p, it, moments[it["momentId"]], None)
-        a = next(x for x in storage.load_assets(p["id"]) if x["id"] == res["assetId"])
-        it["asset"] = {"kind": "generate", "label": a["label"], "assetId": a["id"]}
+        it["newLine"] = it["newLine"].strip()
+        a = have.get((it.get("asset") or {}).get("assetId"))
+        if not _audio_usable(a, it):
+            a = next((x for x in reversed(list(have.values())) if x.get("planItemId") == it["id"]
+                      and _audio_usable(x, it)), None)
+        if a is None:
+            job.progress(frac0 + (frac1 - frac0) * k / max(1, len(todo)), "voice", f"voicing {it['momentId']}")
+            res = assets_mod._gen_voice(job, p, it, moments[it["momentId"]], None)
+            a = next(x for x in storage.load_assets(p["id"]) if x["id"] == res["assetId"])
+        _use_audio(it, a)
+        if it.get("fit"):
+            f = it["fit"]
+            job.log(f"line fit {it['id']}: {f['durationSec']:.2f}s in {f['slotSec']:.2f}s slot (x{f['ratio']:.2f}), "
+                    f"{f['rewrites']} rewrite(s)")
+
+
+def _fit_notes(plan: list[dict]) -> list[str]:
+    return [f"line fit {it['id']}: {it['fit']['durationSec']:.2f}s in a {it['fit']['slotSec']:.2f}s slot "
+            f"(x{it['fit']['ratio']:.2f}, {it['fit']['rewrites']} rewrite(s)){'' if it['fit'].get('ok') else ' STILL LONG'}"
+            for it in plan if it.get("enabled") and it.get("fit")]
 
 
 def _url(pid: str, path: str | Path, copy_dir: Path) -> str:
@@ -131,8 +159,10 @@ def run_render(j: Job, plan: list[dict], rid: str) -> dict:
         if not out.exists():
             raise JobFailed(f"engine finished but {out.name} is missing")
         render.update(status="done", output=_url(pid, out, out_dir))
-        if res.get("qa"):
-            render["qa"] = res["qa"]
+        qa = dict(res.get("qa") or {})
+        qa["notes"] = _fit_notes(plan) + list(qa.get("notes") or [])
+        render["qa"] = {k: v for k, v in qa.items() if v is not None}
+        render["engine"] = {k: res[k] for k in ("applied", "skipped", "secs") if k in res}
         return {"renderId": rid, "output": render["output"]}
     except Exception as e:
         render.update(status="error", error=str(e)[:500])

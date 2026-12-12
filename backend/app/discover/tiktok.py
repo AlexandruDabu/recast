@@ -90,6 +90,9 @@ def from_search(author: dict) -> dict:
     src = "yt-dlp" if posts else "apify"
     acc = apify.tiktok_account(h, author.get("name"), author.get("followers"), author.get("avatar"), author.get("bio"),
                                author.get("badge", False), posts or author.get("posts") or [], src)
+    langs = [p.get("lang") for p in author.get("posts") or [] if p.get("lang") and p["lang"] != "un"]
+    if langs:
+        acc["language"] = C.most_common(langs)  # TikTok's own text-language label on the found videos
     if posts:
         C.cache_put(key, acc)
     return acc

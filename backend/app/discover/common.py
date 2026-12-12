@@ -139,6 +139,21 @@ def download(url: str, name: str) -> str | None:
     return f"/files/_discover/_media/{safe}"
 
 
+def small_image(path: Path, max_side: int = 384) -> Path:
+    """Downscaled JPEG copy for vision calls (a 720x1280 TikTok cover costs ~1.2k tokens, 216x384 ~110)."""
+    out = path.with_name(path.stem + f"_s{max_side}.jpg")
+    if out.exists():
+        return out
+    try:
+        from PIL import Image
+        im = Image.open(path).convert("RGB")
+        im.thumbnail((max_side, max_side))
+        im.save(out, "JPEG", quality=80)
+        return out
+    except Exception:  # noqa: BLE001
+        return path
+
+
 def media_path(files_url: str | None) -> Path | None:
     if not files_url or not files_url.startswith("/files/_discover/_media/"):
         return None

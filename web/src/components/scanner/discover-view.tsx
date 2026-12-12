@@ -774,9 +774,15 @@ function HitRow({
           {h.country ?? "?"} · {h.language ?? "?"}
         </span>
         <Metric v={h.followers} />
-        <Metric v={h.avgViews} />
+        <Metric v={h.avgViews} hint={h.platform === "instagram" && h.avgViews == null ? "Instagram hides views" : undefined} />
         <Metric v={h.avgLikes} />
-        <span className="text-right font-mono text-[12px] tabular-nums">{h.engagement == null ? "—" : `${h.engagement.toFixed(1)}`}</span>
+        <span
+          className="text-right font-mono text-[12px] tabular-nums"
+          title={h.engagementBasis === "followers" ? "likes ÷ followers (Instagram hides views)" : "likes ÷ views"}
+        >
+          {h.engagement == null ? "—" : h.engagement.toFixed(1)}
+          {h.engagement != null && h.engagementBasis === "followers" && <sup className="ml-0.5 text-[8px] text-muted-foreground">f</sup>}
+        </span>
         <span className={cn("text-right font-mono text-[11px] tabular-nums", days != null && days > 30 ? "text-amber" : "text-muted-foreground")}>
           {days != null ? (days <= 0 ? "today" : `${days}d ago`) : h.lastPostAt ? h.lastPostAt.slice(5, 10) : "—"}
         </span>
@@ -844,6 +850,7 @@ function HitDetail({ h }: { h: CreatorHit }) {
           <div>
             metrics › {h.verified ? `${h.metricsSource} · last ${h.sampled} posts` : "not available for this account"}
             {h.postsPer30d != null && ` · ${h.postsPer30d} posts / 30d`}
+            {h.engagementBasis === "followers" && " · ER = likes ÷ followers (Instagram hides views)"}
           </div>
           <a href={h.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary/80 hover:text-primary">
             open profile <ArrowRight className="size-3" />
@@ -892,8 +899,12 @@ function Avatar({ h }: { h: CreatorHit }) {
   );
 }
 
-function Metric({ v }: { v: number | null }) {
-  return <span className={cn("text-right font-mono text-[12px] tabular-nums", v == null && "text-muted-foreground/50")}>{n(v)}</span>;
+function Metric({ v, hint }: { v: number | null; hint?: string }) {
+  return (
+    <span title={hint} className={cn("text-right font-mono text-[12px] tabular-nums", v == null && "text-muted-foreground/50")}>
+      {v == null && hint ? "n/a" : n(v)}
+    </span>
+  );
 }
 
 function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {

@@ -51,7 +51,7 @@ def run(actor: str, run_input: dict, max_items: int = 200, memory: int = 1024, t
     client = ApifyClient(token)
     r = client.actor(actor).call(run_input=run_input, max_items=max_items, memory_mbytes=memory,
                                  run_timeout=timedelta(seconds=timeout_s), max_total_charge_usd=Decimal(str(max_usd)),
-                                 logger=None)
+                                 wait_for_resources=timedelta(seconds=150), logger=None)  # waits for a free run slot
     if r is None:
         raise RuntimeError(f"{actor}: run did not start")
     ds = getattr(r, "default_dataset_id", None) or r.model_dump(by_alias=True).get("defaultDatasetId")
@@ -87,7 +87,7 @@ def tiktok_video_search(queries: list[str], hashtags: list[str], per: int = 15, 
     if country:
         inp["proxyCountryCode"] = country
     items = run(TT_SCRAPER, inp, max_items=per * (len(queries) + len(hashtags)) + 5, memory=2048, timeout_s=240,
-                max_usd=0.4)
+                max_usd=0.5)  # Apify's minimum per-run cap for this actor; max_items keeps the real spend lower
     by: dict[str, dict] = {}
     for v in items:
         a = v.get("authorMeta") or {}
@@ -116,7 +116,7 @@ def tiktok_profiles(handles: list[str], per_profile: int = 10) -> dict[str, dict
     items = run(TT_PROFILE, {"profiles": handles, "resultsPerPage": per_profile, "profileScrapeSections": ["videos"],
                              "profileSorting": "latest", "excludePinnedPosts": True,
                              "shouldDownloadVideos": False, "shouldDownloadCovers": False},
-                max_items=per_profile * len(handles) + 10, memory=2048, timeout_s=240, max_usd=0.4)
+                max_items=per_profile * len(handles) + 10, memory=2048, timeout_s=240, max_usd=0.5)
     by: dict[str, list[dict]] = defaultdict(list)
     for i in items:
         h = ((i.get("authorMeta") or {}).get("name") or "").lower()
@@ -148,7 +148,7 @@ def tiktok_account(handle, name, followers, avatar, bio, badge, posts, source) -
         "country": None, "language": None, "followers": followers, **m,
         "metricsSource": source, "verified": followers is not None or bool(m["sampled"]),
         "formats": ["short"] if posts else [], "bio": (bio or "")[:600], "recent": recent,
-        "_badge": badge, "_postsSource": source,
+        "_badge": badge, "_postsSource": source, "engagementBasis": "views",
     }
 
 
@@ -197,6 +197,11 @@ def instagram_profiles(handles: list[str]) -> dict[str, dict]:
                           "isAd": bool(p.get("paidPartnership"))})
         posts = sorted([p for p in posts if not p["pinned"]] or posts, key=lambda p: p.get("ts") or 0, reverse=True)
         m = C.posts_metrics(posts)
+        basis = "views"
+        if m["engagement"] is None and m["avgLikes"] is not None and i.get("followersCount"):
+            # Instagram hides view counts from logged-out visitors: use the standard IG rate, likes / followers
+            m["engagement"] = round(100 * m["avgLikes"] / i["followersCount"], 2)
+            basis = "followers"
         recent = []
         for p in posts:
             thumb = C.download(p.get("cover"), f"ig_{p['id']}.jpg") if p.get("cover") and len(recent) < 4 else None
@@ -216,5 +221,6 @@ def instagram_profiles(handles: list[str]) -> dict[str, dict]:
             "bio": (i.get("biography") or "")[:600], "recent": recent,
             "_badge": bool(i.get("verified")), "_postsSource": "apify",
             "_business": cat if business else None, "_private": bool(i.get("private")),
+            "engagementBasis": basis,
         }
     return out

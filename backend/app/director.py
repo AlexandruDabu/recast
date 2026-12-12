@@ -219,3 +219,30 @@ def _ditem_defaults() -> dict:
 def _plan_as_ditems(plan: list[dict]) -> list[dict]:
     return [{"id": x["id"], "momentId": x["momentId"], "change": x["change"], "newLine": x.get("newLine", ""),
              "methods": x["methods"], "difficulty": x["difficulty"], "enabled": x["enabled"]} for x in plan]
+
+
+# ------------------------------------------------------------------ line fit (called after TTS, before render)
+
+class Shorter(BaseModel):
+    line: str = Field(description="the rewritten spoken line, nothing else")
+
+
+SHORTEN_SYSTEM = """You tighten a spoken line in a creator's sponsored video so it fits its time slot when spoken
+by his cloned voice. Rewrite the line SHORTER, at most the given number of syllables. Same language, same casual
+tone and addressing, keep the brand/product names and the meaning (the call to action must survive). Drop filler
+and secondary details first; keep the words that also appear in the original where possible. Output only the line."""
+
+
+def shorten_line(p: dict, m: dict, line: str, max_syl: int, spoken: float, slot: float) -> str:
+    """One LLM rewrite of `line` to <= max_syl syllables (it took `spoken` s for a `slot` s slot)."""
+    tl = p.get("transcript", [])
+    before = " ".join(l["text"] for l in tl if l["end"] <= m["start"] + 0.05)[-300:]
+    after = " ".join(l["text"] for l in tl if l["start"] >= m["end"] - 0.05)[:200]
+    txt = (f"CREATOR: {p.get('creator') or '?'}; video language: {p['pitch'].get('language') or '?'}\n"
+           f"ORIGINAL LINE IN THE VIDEO ({slot:.2f}s): {moment_text(p, m)}\n"
+           f"BEFORE: ...{before}\nAFTER: {after}...\n\n"
+           f"LINE TO TIGHTEN ({_syll(line)} syllables, spoke in {spoken:.2f}s, slot is {slot:.2f}s): {line}\n"
+           f"TARGET: at most {max_syl} syllables.")
+    out, _ = llm.structured(MODEL_PLANNER, SHORTEN_SYSTEM, [{"type": "text", "text": txt}], Shorter,
+                            effort="medium", max_tokens=4000)
+    return out.line.strip().strip('"').strip()

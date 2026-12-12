@@ -52,6 +52,11 @@ def get_scan(scan_id: str):
     if not r:
         raise HTTPException(404, f"scan '{scan_id}' not found")
     if r.get("status") == "running":
+        from .. import jobs
+        j = jobs.get(r.get("jobId") or "") or {}
+        if j.get("status") == "error":  # worker died or failed before writing the report
+            scan.on_error(scan_id)(None, j.get("error") or "scan job failed")
+            raise HTTPException(409, f"scan failed: {j.get('error') or 'scan job failed'}")
         raise HTTPException(409, f"scan is still running (poll /api/jobs/{r.get('jobId')})")
     if r.get("status") == "error":
         raise HTTPException(409, f"scan failed: {r.get('error') or 'unknown error'}")

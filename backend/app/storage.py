@@ -69,13 +69,17 @@ def update_project(pid: str, **fields) -> dict:
         return save_project(p)
 
 
+DEMO_ORDER = ("selly-outro", "selly-intro")  # the demo clips always lead the list
+
+
 def list_projects() -> list[dict]:
     out = []
     for d in PROJECTS_DIR.iterdir():
         p = read_json(d / "project.json") if d.is_dir() else None
         if p:
             out.append(p)
-    out.sort(key=lambda p: p.get("createdAt", ""), reverse=True)
+    out.sort(key=lambda p: p.get("createdAt", ""), reverse=True)  # then newest first
+    out.sort(key=lambda p: DEMO_ORDER.index(p["id"]) if p.get("id") in DEMO_ORDER else len(DEMO_ORDER))
     return out
 
 

@@ -17,8 +17,9 @@ class RecastError(Exception):
         self.status = status
 
 
-def clip_window(seg: dict, words: list[dict], dur: float) -> tuple[float, float]:
-    """Sponsor segment padded to MIN_LEN..MAX_LEN seconds, cut points moved into pauses between words."""
+def clip_window(seg: dict, words: list[dict], dur: float, lines: list[dict] | None = None) -> tuple[float, float]:
+    """Sponsor segment padded to MIN_LEN..MAX_LEN seconds. Cut points prefer sentence boundaries (transcript lines)
+    near the padded points, else the nearest pause between words, so the clip never starts/ends mid-word."""
     a, b = seg["start"] - PAD, seg["end"] + PAD
     if b - a > MAX_LEN:
         b = a + MAX_LEN
@@ -26,21 +27,24 @@ def clip_window(seg: dict, words: list[dict], dur: float) -> tuple[float, float]
         extra = MIN_LEN - (b - a)
         a, b = a - extra / 2, b + extra / 2
     if a < 0:
-        a, b = 0.0, min(dur, b - a)
+        a, b = 0.0, min(dur, b - a) if dur else b - a
     if dur and b > dur:
         a, b = max(0.0, a - (b - dur)), dur
-    if words:
-        gaps = [(words[i]["end"], words[i + 1]["start"]) for i in range(len(words) - 1)]
-        if a > 0.5:
-            near = [g for g in gaps if a - 2.5 <= g[1] <= a + 1.0]
-            if near:
-                g = max(near, key=lambda g: (g[1] - g[0]) - 0.2 * abs(g[1] - a))
-                a = max(0.0, g[1] - min(0.3, (g[1] - g[0]) / 2))
-        if not dur or b < dur - 0.5:
-            near = [g for g in gaps if b - 1.0 <= g[0] <= b + 2.5]
-            if near:
-                g = max(near, key=lambda g: (g[1] - g[0]) - 0.2 * abs(g[0] - b))
-                b = g[0] + min(0.3, (g[1] - g[0]) / 2)
+    gaps = [(words[i]["end"], words[i + 1]["start"]) for i in range(len(words) - 1)] if words else []
+    # sentence boundaries as (end of previous line, start of next line) gaps
+    sgaps = [(lines[i]["end"], lines[i + 1]["start"]) for i in range(len(lines or []) - 1)]
+    if a > 0.5:
+        near = [g for g in sgaps if a - 3.0 <= g[1] <= a + 1.5 and g[1] - a < MAX_LEN - MIN_LEN]
+        near = near or [g for g in gaps if a - 2.5 <= g[1] <= a + 1.0]
+        if near:
+            g = min(near, key=lambda g: abs(g[1] - a) - 0.5 * min(1.0, g[1] - g[0]))
+            a = max(0.0, g[1] - min(0.3, (g[1] - g[0]) / 2))
+    if not dur or b < dur - 0.5:
+        near = [g for g in sgaps if b - 1.5 <= g[0] <= b + 3.0 and g[0] - a <= MAX_LEN + 3]
+        near = near or [g for g in gaps if b - 1.0 <= g[0] <= b + 2.5]
+        if near:
+            g = min(near, key=lambda g: abs(g[0] - b) - 0.5 * min(1.0, g[1] - g[0]))
+            b = g[0] + min(0.3, (g[1] - g[0]) / 2)
     return round(a, 2), round(min(b, dur) if dur else b, 2)
 
 
@@ -87,7 +91,8 @@ def start(scan_id: str, video_id: str, creator: str | None = None, title: str | 
     if not seg:
         raise RecastError(409, "no timestamped sponsor segment in this video: nothing to re-sponsor")
     raw = storage.read_json(scan.VCACHE / video_id / "transcript.json") or {}
-    a, b = clip_window(seg, tr.words_of(raw), float(v["duration"] or 0))
+    lines = storage.read_json(scan.VCACHE / video_id / "lines.json") or []
+    a, b = clip_window(seg, tr.words_of(raw), float(v["duration"] or 0), lines)
 
     who = rep.get("name") or rep.get("handle") or "creator"
     title = (title or f"{who} // {v.get('sponsor') or 'sponsored'} @ {scan.mmss(a)}").strip()[:120]

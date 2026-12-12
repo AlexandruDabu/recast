@@ -17,6 +17,8 @@ from .schemas import RankBatch, SearchPlan
 PUBLIC = ["id", "platform", "handle", "name", "url", "avatar", "country", "language", "followers", "avgViews",
           "avgLikes", "avgComments", "engagement", "postsPer30d", "lastPostAt", "sampled", "metricsSource", "verified"]
 RANK_BATCH = 8
+FIRST_BATCH = 4      # first rank call fires early so creators show up fast
+MIN_FIT = 30         # below this the AI judged the account a poor fit → moved to `rejected` with its reason
 MAX_YT_ENRICH = 120
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0)}  # $ per 1M tokens in/out
 
@@ -58,7 +60,7 @@ class Run:
             storage.write_json(result_path(self.did), self.res)
 
     def log(self, line: str, stage: str | None = None, frac: float | None = None):
-        self.job.progress(frac, stage, line)
+        self.job.progress(frac, stage, f"[{time.time() - self.t0:.0f}s] {line}")
 
     def funnel(self, **inc):
         with self.lock:
@@ -97,14 +99,17 @@ class Run:
             self.queue.append(acc)
             self.queued_total += 1
             batch = None
-            if len(self.queue) >= RANK_BATCH:
+            need = FIRST_BATCH if not self.rank_futs else RANK_BATCH
+            if len(self.queue) >= need:
                 batch, self.queue = self.queue[:RANK_BATCH], self.queue[RANK_BATCH:]
         if batch:
             self.rank_futs.append(self.rank_pool.submit(self.rank, batch))
         self.save()
 
-    def flush(self):
+    def flush(self, min_n: int = 1):
         with self.lock:
+            if len(self.queue) < min_n:
+                return
             batch, self.queue = self.queue, []
         for i in range(0, len(batch), RANK_BATCH):
             self.rank_futs.append(self.rank_pool.submit(self.rank, batch[i:i + RANK_BATCH]))
@@ -118,8 +123,11 @@ class Run:
                 for p in thumbs(a)[:2]:
                     content.append(llm.image_block(p))
             content.append({"type": "text", "text": f"Score these {len(accs)} accounts. ids: " + ", ".join(a["id"] for a in accs)})
+            t = time.time()
             out, usage = llm.structured(C.MODEL_RANK, RANK_SYSTEM, content, RankBatch, effort="low", max_tokens=16000)
             self.charge(usage, C.MODEL_RANK)
+            print(f"[rank] {len(accs)} accounts in {time.time() - t:.1f}s · tokens in {usage.get('in')} "
+                  f"out {usage.get('out')} cache {usage.get('cache_read')}", flush=True)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self.log(f"rank batch failed ({type(e).__name__}: {str(e)[:120]}); {len(accs)} accounts unscored")
@@ -135,6 +143,9 @@ class Run:
                 self.reject(a["handle"], a["platform"], "matched filters, but AI ranking skipped it")
                 continue
             hit = build_hit(a, j)
+            if hit["fit"] < MIN_FIT:
+                self.reject(a["handle"], a["platform"], f"AI fit {hit['fit']}/100: {hit['why']}")
+                continue
             with self.lock:
                 self.hits[a["id"]] = hit
             added.append(hit)
@@ -417,6 +428,7 @@ def upgrade_with_api(acc: dict):
 
 
 MAX_SOCIAL_ENRICH = 30
+MAX_IG_ENRICH = 40
 
 
 def _prefilter(R: Run, platform: str, handle: str, reason: str | None) -> bool:
@@ -475,6 +487,7 @@ def tiktok_flow(R: Run):
             continue
         acc["_via"] = a["via"][:3]
         R.consider(acc)
+    R.flush(min_n=2)
 
 
 def instagram_flow(R: Run):
@@ -488,10 +501,10 @@ def instagram_flow(R: Run):
         reason = "looks like a shop / business account" if apify.is_shop_name(o["handle"], o["name"]) else None
         if _prefilter(R, "instagram", o["handle"], reason):
             cands.append(o)
-    cands.sort(key=lambda o: (o["posts"], o["likes"]), reverse=True)
-    for o in cands[MAX_SOCIAL_ENRICH:]:
-        R.reject(o["handle"], "instagram", "lower hashtag relevance: not enriched")
-    cands = cands[:MAX_SOCIAL_ENRICH]
+    cands.sort(key=lambda o: (o["likes"], o["posts"]), reverse=True)  # big likes on a hashtag post ≈ bigger account
+    for o in cands[MAX_IG_ENRICH:]:
+        R.reject(o["handle"], "instagram", "lower hashtag reach: not enriched")
+    cands = cands[:MAX_IG_ENRICH]
     R.save()
     R.log(f"Instagram: loading {len(cands)} profiles", "enrich")
     _instagram_enrich(R, [(o["handle"], o["via"][:3]) for o in cands])
@@ -505,7 +518,7 @@ def _instagram_enrich(R: Run, items: list[tuple[str, list[str]]], unverified_ok:
             cached[h.lower()] = hit
         else:
             todo.append(h)
-    batches = [todo[i:i + 10] for i in range(0, len(todo), 10)]
+    batches = [todo[i:i + 8] for i in range(0, len(todo), 8)]
     vias = {h.lower(): via for h, via in items}
 
     def handle_result(got: dict, hs: list[str]):
@@ -522,18 +535,33 @@ def _instagram_enrich(R: Run, items: list[tuple[str, list[str]]], unverified_ok:
             R.consider(acc)
 
     handle_result(cached, list(cached))
-    with ThreadPoolExecutor(3, thread_name_prefix="ig") as ex:
-        futs = {ex.submit(apify.instagram_profiles, b): b for b in batches}
+
+    def fetch(b):
+        try:
+            return apify.instagram_profiles(b), None
+        except Exception as e:  # noqa: BLE001
+            time.sleep(5)
+            try:
+                return apify.instagram_profiles(b), None
+            except Exception as e2:  # noqa: BLE001
+                return {}, f"{type(e2).__name__}: {str(e2)[:120]}"
+
+    with ThreadPoolExecutor(3, thread_name_prefix="ig") as ex:  # Apify plan: 5 concurrent runs (TikTok uses 1)
+        futs = {ex.submit(fetch, b): b for b in batches}
         for f in as_completed(futs):
             b = futs[f]
-            try:
-                got = f.result()
-            except Exception as e:  # noqa: BLE001
-                R.log(f"Instagram profiles batch failed: {type(e).__name__}: {str(e)[:120]}")
-                got = {}
+            got, err = f.result()
+            if err:
+                R.log(f"Instagram profiles batch failed twice: {err}")
+                for h in b:
+                    R.funnel(enriched=1)
+                    R.reject(h, "instagram", "profile lookup failed (Apify error), not evaluated")
+                continue
             for h, acc in got.items():
                 C.cache_put(f"ig_{h}", acc)
             handle_result(got, b)
+            R.log(f"Instagram: profiles batch done ({len(got)}/{len(b)} returned)")
+            R.flush(min_n=2)
 
 
 def seed_flow(R: Run):
@@ -781,7 +809,7 @@ def thumbs(a: dict) -> list:
         if not p and r.get("thumb", "") and r["thumb"].startswith("https://i.ytimg.com/"):
             p = C.media_path(C.download(r["thumb"], f"yt_{r['_id']}.jpg"))
         if p:
-            out.append(p)
+            out.append(C.small_image(p))
         if len(out) >= 2:
             break
     return out
@@ -816,6 +844,7 @@ def build_hit(a: dict, j) -> dict:
                     "likes": r.get("likes"), "postedAt": r.get("postedAt")} for r in a.get("recent", [])[:6]],
         # additive extras (not in CONTRACT, safe to ignore)
         "formats": a.get("formats") or [], "bio": (a.get("bio") or "")[:280],
+        "engagementBasis": a.get("engagementBasis") or "views",
         "sponsorEvidence": [{"title": e["title"][:120], "url": e["url"], "snippet": e["snippet"][:160]} for e in ev[:3]],
         "foundVia": (a.get("_via") or [])[:3],
     })

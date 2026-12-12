@@ -78,29 +78,81 @@ def start_generate(p: dict, plan_item_id: str, prompt: str | None, client_plan: 
     return job.public()
 
 
+FIT_MAX = 1.10   # engine trims anything >15% over; we aim for <=10% over the slot
+FIT_REWRITES = 2
+
+
+def _sync_plan_line(pid: str, item_id: str, requested: str, final: str, fit: dict) -> None:
+    """Reflect the fitted line in plan.json (only if that item still asks for the same line)."""
+    plan = storage.load_list(pid, "plan.json")
+    hit = False
+    for it in plan:
+        if it.get("id") == item_id and (it.get("newLine") or "").strip() in (requested, final):
+            it["newLine"], it["fit"], hit = final, fit, True
+    if hit:
+        storage.save_list(pid, "plan.json", plan)
+
+
 def _gen_voice(job: Job, p: dict, item: dict, m: dict, prompt: str | None) -> dict:
-    text = (prompt or item.get("newLine") or "").strip()
-    if not text:
+    """newLine -> cloned-voice audio that fits the moment's slot.
+    TTS (speed-fitted, max 1.2x); if still > slot x1.10, Claude rewrites the line shorter (tighter syllable target)
+    and we re-speak, up to FIT_REWRITES times. The final ratio goes on the asset and the plan item as `fit`."""
+    from . import director
+    requested = (prompt or item.get("newLine") or "").strip()
+    if not requested:
         raise JobFailed("plan item has no newLine to speak")
     job.progress(0.05, "voice", "preparing creator voice")
     vid, vname, cloned = voice.ensure_voice(p, job.log)
-    job.progress(0.6, "tts", f"speaking {len(text)} chars with {vname}")
-    target = m["end"] - m["start"]
+    slot = m["end"] - m["start"]
     tl = p.get("transcript", [])
     prev = " ".join(l["text"] for l in tl if l["end"] <= m["start"] + 0.05)[-300:]
     nxt = " ".join(l["text"] for l in tl if l["start"] >= m["end"] - 0.05)[:300]
     aid = storage.new_id("a")
     out = _asset_dir(p["id"]) / f"{aid}.mp3"
-    _, dur = voice.speak_fitted(vid, text, target, out, job.log, language=voice.language_code(p, text),
+    job.progress(0.6, "tts", f"speaking {len(requested)} chars with {vname}")
+    text = requested
+    _, dur = voice.speak_fitted(vid, text, slot, out, job.log, language=voice.language_code(p, text),
                                 previous_text=prev, next_text=nxt)
-    job.log(f"audio {dur:.2f}s (target {target:.2f}s, {100 * (dur - target) / max(target, 0.01):+.0f}%)")
+    job.log(f"audio {dur:.2f}s (slot {slot:.2f}s, x{dur / max(slot, 0.01):.2f})")
+    rewrites = 0
+    for k in range(FIT_REWRITES):
+        if slot <= 0 or dur <= slot * FIT_MAX:
+            break
+        syl = director._syll(text)
+        max_syl = max(3, int(syl * slot / dur * (0.95 - 0.05 * k)))
+        job.progress(0.75 + 0.1 * k, "fit", f"line too long (x{dur / slot:.2f}) -> rewrite to <= {max_syl} syllables")
+        try:
+            new = director.shorten_line(p, m, text, max_syl, dur, slot)
+        except Exception as e:  # noqa: BLE001
+            job.log(f"fit: rewrite failed ({type(e).__name__}: {str(e)[:120]})")
+            break
+        if not new or new == text:
+            break
+        tmp = out.with_name(f"{aid}_fit{k + 1}.mp3")
+        _, d2 = voice.speak_fitted(vid, new, slot, tmp, job.log, language=voice.language_code(p, new),
+                                   previous_text=prev, next_text=nxt)
+        rewrites += 1
+        job.log(f'fit #{k + 1}: "{new}" -> {d2:.2f}s (x{d2 / slot:.2f})')
+        if d2 < dur:
+            tmp.replace(out)
+            text, dur = new, d2
+        else:
+            tmp.unlink(missing_ok=True)
+    ratio = round(dur / max(slot, 0.01), 3)
+    fit = {"ratio": ratio, "durationSec": round(dur, 2), "slotSec": round(slot, 2), "rewrites": rewrites,
+           "ok": ratio <= FIT_MAX}
+    if text != requested:
+        job.log(f"fit: final line x{ratio:.2f} after {rewrites} rewrite(s)")
     a = {"id": aid, "projectId": p["id"], "kind": "audio", "source": "generated",
          "url": storage.files_url(p["id"], f"assets/{out.name}"),
          "label": f"{'Cloned' if cloned else 'Stock'} voice · {m['title']}", "forMomentId": m["id"],
-         "planItemId": item["id"], "text": text, "durationSec": dur, "targetSec": round(target, 2), "voice": vname,
-         "createdAt": storage.now_iso()}
+         "planItemId": item["id"], "text": text, "durationSec": round(dur, 2), "targetSec": round(slot, 2),
+         "voice": vname, "fit": fit, "createdAt": storage.now_iso()}
+    if text != requested:
+        a["requestedText"] = requested
     storage.add_asset(p["id"], a)
-    return {"assetIds": [aid], "assetId": aid}
+    _sync_plan_line(p["id"], item["id"], requested, text, fit)
+    return {"assetIds": [aid], "assetId": aid, "newLine": text, "fit": fit}
 
 
 def _source_crop(p: dict, m: dict, out: Path) -> tuple[Path, dict]:

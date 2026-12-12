@@ -40,9 +40,15 @@ A job whose worker died is reported as `error` on the next GET. The Director cal
 - `app/voice.py` ElevenLabs instant voice clone from Demucs-cleaned speech of all projects of the same creator
   (~79 s for @selly), cached in `projects/<id>/voice.json` + `projects/_voices/<creator>.json` (no duplicates);
   stock voice fallback when `can_use_instant_voice_cloning` is false.
+- **Line fit** (`assets._gen_voice`, used by generate and by render): TTS speed-fitted (≤1.2×); if the audio is still
+  > slot × 1.10, `director.shorten_line` (Opus) rewrites it to a tighter syllable target and we re-speak, max 2 rewrites,
+  keeping the shortest. Result `fit: {ratio, durationSec, slotSec, rewrites, ok}` goes on the audio asset, on the plan
+  item (render plan + plan.json, with `newLine` = what is actually spoken) and as a `line fit …` line in `qa.notes`.
 - `app/render.py` preview/render jobs → `engine.api.preview/render` (reloaded per job). Before calling the engine it
-  voices every enabled speech/cta item with a newLine and sets `asset.assetId` (audio lives in backend). If
-  `engine.api` is not importable the job fails with a clear message. Render records in `renders/<rid>/render.json`.
+  voices every enabled speech/cta item with a newLine and sets `asset.assetId` (audio lives in backend; a generated
+  audio is reused only if it is for the same line and fitted). If `engine.api` is not importable the job fails with a
+  clear message. Render records in `renders/<rid>/render.json`: CONTRACT fields + `jobId`, `engine{applied,skipped,secs}`.
+- `GET /api/projects` lists the demo projects first (selly-outro, selly-intro), then newest first.
 
 ## Endpoints (all in CONTRACT §2) + extras
 Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{id}/chat`, `GET /api/projects/{id}/plan`.
@@ -54,7 +60,8 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
 - Job `kind` for preview is `"render"` with extra `mode: "preview"` (contract has no preview kind).
 - Generate result: `{assetIds, assetId}` (assetId = first option, kept for compatibility).
 - Extra non-contract fields (safe to ignore): Project `createdAt`/`error`, Job `createdAt/startedAt/finishedAt/planItemId/mode`,
-  Asset `createdAt/planItemId/region/sourceCrop/text/durationSec/targetSec/voice`, Render `jobId/error`.
+  Asset `createdAt/planItemId/region/sourceCrop/text/requestedText/durationSec/targetSec/voice/fit`,
+  PlanItem `fit`, Render `jobId/error/engine`.
 - Director on a clarifying question returns the current plan unchanged (not an empty list) so the UI doesn't wipe it.
 - Moment ids are kebab-case from Claude; stable across re-analysis (previous ids fed back to merge).
 
@@ -71,8 +78,7 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
 - Growth/discover routers are included by main.py (guarded; a broken package only prints a warning).
 
 ## Open
-- Engine `engine/api.py` not present yet → preview/render jobs fail cleanly until it lands.
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers
   a long segment; splitting moments into appearances would make it cheaper.
-- TTS speed is capped at 1.2× by ElevenLabs; lines that are too long for very fast originals (e.g. 1.8 s thank-you)
-  come out longer; the Director keeps syllables within ±10% but the creator's 9 syl/s bursts can still overflow.
+- TTS speed is capped at 1.2× by ElevenLabs; for very fast originals the line-fit loop rewrites shorter (2 tries);
+  if it still overflows, `fit.ok=false` and the engine trims (warning in qa.notes).

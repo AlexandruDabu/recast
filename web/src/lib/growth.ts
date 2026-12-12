@@ -234,6 +234,8 @@ export type CreatorHit = {
   avgLikes: number | null;
   avgComments?: number | null;
   engagement: number | null;
+  /** "views" = likes ÷ views (TikTok, YouTube); "followers" = likes ÷ followers (Instagram hides views) */
+  engagementBasis?: "views" | "followers";
   postsPer30d: number | null;
   lastPostAt: string | null;
   sampled: number;
