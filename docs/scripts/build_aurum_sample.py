@@ -76,7 +76,7 @@ def main():
     (DST / "project.json").write_text(json.dumps(p, ensure_ascii=False, indent=1))
 
     # which Romanian cut: the user's pick when it exists, else the earlier one
-    ro_key = next((k for k in ["ro", "v3a", "v3b", "v2"] if (REVIEW / f"promo-final-{k}.mp4").exists()), None)
+    ro_key = next((k for k in ["v3b", "ro", "v3a", "v2"] if (REVIEW / f"promo-final-{k}.mp4").exists()), None)
     en_meta = HERO / "promo10_en.json"
     en = json.loads(en_meta.read_text()) if en_meta.exists() else {}
     en_line = en.get("line", EN_DEFAULT) if not en.get("superseded") else EN_DEFAULT
