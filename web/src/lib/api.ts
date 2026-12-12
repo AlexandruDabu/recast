@@ -47,6 +47,7 @@ export type Render = {
   plan: PlanItem[];
   createdAt: string;
   title?: string; // optional display name (sample projects); else the first enabled edit
+  jobId?: string; // while it renders
   qa?: { flicker?: number; seam?: number; avSync?: number; notes?: string[] };
 };
 

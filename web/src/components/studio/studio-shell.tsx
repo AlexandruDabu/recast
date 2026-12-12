@@ -9,6 +9,7 @@ import { Brackets } from "@/components/hack/frame";
 import { api, pollJob, type Job, type Render } from "@/lib/api";
 import { greeting, simulateDirector } from "@/lib/director-sim";
 import { laptopOnline, replayDirector, SHOWCASE, useLaptop } from "@/lib/showcase";
+import { JOB_EVENT, trackJob, type JobEvent } from "@/lib/job-tracker";
 import type { ChatMessage, PlanItem, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { VideoStage } from "./video-stage";
@@ -78,6 +79,9 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         if (cancelled) return;
         const done = rs.filter((r) => r.status === "done" && r.output);
         setRenders(done);
+        for (const r of rs)
+          if ((r.status === "running" || r.status === "queued") && r.jobId)
+            trackJob({ id: r.jobId, label: `Recast v${r.version}`, href: `/studio/${id}`, startedAt: Date.parse(r.createdAt) });
         if (done.length) setRender(done.at(-1)!);
         if (history.length > 1) setMessages(history);
         if (saved.length) setPlan((p) => (p.length ? p : saved));
@@ -88,6 +92,26 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
     return () => {
       cancelled = true;
     };
+  }, [id]);
+
+  // ── a render finished (job bar saw it, maybe after a refresh): show the new version ──
+  useEffect(() => {
+    const onJob = async (e: Event) => {
+      const { id: jobId, status } = (e as JobEvent).detail;
+      if (status !== "done") return;
+      const rs = await api.renders(id).catch(() => null);
+      if (!rs) return;
+      const done = rs.filter((r) => r.status === "done" && r.output);
+      setRenders(done);
+      const r = done.find((x) => x.jobId === jobId) ?? done.at(-1);
+      if (r) {
+        setRender(r);
+        setCompareLeft(null);
+        setView("ab");
+      }
+    };
+    window.addEventListener(JOB_EVENT, onJob);
+    return () => window.removeEventListener(JOB_EVENT, onJob);
   }, [id]);
 
   // ── follow an analyze job (?job=…) ──────────────────────────────────────
@@ -220,6 +244,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
     try {
       const job = await api.render(id, plan);
       setRenderJob(job);
+      trackJob({ id: job.id, label: `Recast v${(renders.at(-1)?.version ?? 0) + 1}`, href: `/studio/${id}` });
       const done = await pollJob(job.id, setRenderJob, 1500);
       if (done.status === "error") {
         toast.error("Render failed", { description: done.error });

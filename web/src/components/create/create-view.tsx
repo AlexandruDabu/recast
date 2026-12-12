@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
 import { Frame } from "@/components/hack/frame";
 import { useLaptop } from "@/lib/showcase";
+import { JOB_EVENT, trackJob } from "@/lib/job-tracker";
 import { pollJob, type Job } from "@/lib/api";
 import { VerticalPlayer } from "./vertical-player";
 import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
@@ -191,6 +192,12 @@ function SongPanel({ id }: { id: string }) {
       .then((s) => {
         if (stop) return;
         setSong(s);
+        // videos still rendering on the backend: the job bar follows them across refreshes
+        for (const r of s.renders ?? [])
+          if ((r.status === "running" || r.status === "queued") && r.jobId) {
+            const c = s.concepts?.find((x) => x.id === r.conceptId);
+            trackJob({ id: r.jobId, label: `Video · ${c?.title ?? "new"}`, href: `/create?s=${s.id}`, startedAt: Date.parse(r.createdAt ?? "") });
+          }
         if (s.status === "analyzing" && s.jobId)
           pollJob(s.jobId, (j) => !stop && setJob(j), 1500)
             .then(() => {
@@ -203,6 +210,13 @@ function SongPanel({ id }: { id: string }) {
       stop = true;
     };
   }, [id, refresh]);
+
+  // a tracked video finished (maybe after a refresh): reload the song so it shows up
+  useEffect(() => {
+    const onJob = () => void refresh();
+    window.addEventListener(JOB_EVENT, onJob);
+    return () => window.removeEventListener(JOB_EVENT, onJob);
+  }, [refresh]);
 
   const playFrom = (t: number) => {
     const a = audio.current;
@@ -227,6 +241,7 @@ function SongPanel({ id }: { id: string }) {
     try {
       const { job: j } = await createApi.render(id, c.id);
       setRunning((r) => ({ ...r, [c.id]: j }));
+      trackJob({ id: j.id, label: `Video · ${c.title}`, href: `/create?s=${id}` });
       const done = await pollJob(j.id, (u) => setRunning((r) => ({ ...r, [c.id]: u })), 2000);
       await refresh();
       if (done.status === "error") toast.error("Render failed", { description: done.error });
