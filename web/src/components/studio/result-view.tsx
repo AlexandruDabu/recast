@@ -13,6 +13,7 @@ export function ResultView({
   fps,
   version,
   qa,
+  initialPos = 50,
 }: {
   before: string;
   beforeLabel?: string;
@@ -20,11 +21,13 @@ export function ResultView({
   fps: number;
   version: number;
   qa?: { flicker?: number; seam?: number; avSync?: number; notes?: string[] };
+  /** divider start position in % (put it through the changed region) */
+  initialPos?: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const a = useRef<HTMLVideoElement>(null); // after = master (audio)
   const b = useRef<HTMLVideoElement>(null); // before = follower (muted)
-  const [pos, setPos] = useState(50);
+  const [pos, setPos] = useState(initialPos);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [dragging, setDragging] = useState(false);

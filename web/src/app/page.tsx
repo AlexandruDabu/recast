@@ -5,6 +5,7 @@ import { Brackets, Frame, SectionLabel } from "@/components/hack/frame";
 import { GlitchText } from "@/components/hack/glitch-text";
 import { TerminalLog, type LogLine } from "@/components/hack/terminal-log";
 import { UploadDrop } from "@/components/home/upload-drop";
+import { Showcase } from "@/components/home/showcase";
 import { PROJECTS } from "@/lib/demo-data";
 import { LANES, shortTime } from "@/lib/lanes";
 import { cn } from "@/lib/utils";
@@ -94,6 +95,11 @@ export default function Home() {
             <TerminalLog lines={BOOT} title="zsh: recast@reverseAI: ~/projects" className="relative z-10" />
             <div className="absolute -right-3 -bottom-3 -z-0 h-full w-full rounded-md border border-primary/20 bg-stripes" />
           </div>
+        </section>
+
+        {/* SHOWCASE */}
+        <section className="pb-16">
+          <Showcase />
         </section>
 
         {/* DROP ZONE */}
