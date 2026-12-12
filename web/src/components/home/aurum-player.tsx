@@ -7,19 +7,26 @@ import { cn } from "@/lib/utils";
 /** The AURUM sample, real renders: one shoot, switch the cut. Keeps the playhead when you switch. */
 const CUTS = [
   { key: "original", tab: "Original", src: "/demo/review/promo-source.mp4", line: "The real ad: Lidl chips, in Romanian." },
+  {
+    key: "pocky",
+    tab: "Pocky",
+    src: "/demo/review/pocky.mp4",
+    poster: "/demo/review/pocky-poster.jpg",
+    line: "One prompt: Pocky in his hand, Pocky on the table, his line in English. No reshoot.",
+  },
   { key: "aurum", tab: "AURUM", src: "/demo/review/promo-final-v3b.mp4", line: "New chips in his hand. New line, in his own voice." },
   { key: "en", tab: "AURUM · English", src: "/demo/review/promo-final-en.mp4", line: "Same shoot, now in English. His voice, his lips." },
   { key: "chio", tab: "Chio", src: "/demo/review/chio-bag.mp4", line: "Another brand. Still no reshoot." },
-] as const;
+] as { key: string; tab: string; src: string; poster?: string; line: string }[];
 
-type Key = (typeof CUTS)[number]["key"];
+type Key = string;
 
-export function AurumPlayer({ initial = "en", className }: { initial?: Key; className?: string }) {
+export function AurumPlayer({ initial = "pocky", className }: { initial?: Key; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
   const resume = useRef<{ t: number; playing: boolean } | null>(null);
   const [k, setK] = useState<Key>(initial);
   const [muted, setMuted] = useState(true);
-  const cut = CUTS.find((c) => c.key === k)!;
+  const cut = CUTS.find((c) => c.key === k) ?? CUTS[0];
 
   const pick = (next: Key) => {
     const v = ref.current;
@@ -48,7 +55,7 @@ export function AurumPlayer({ initial = "en", className }: { initial?: Key; clas
           }}
           key={cut.src}
           src={cut.src}
-          poster="/demo/review/aurum-poster.jpg"
+          poster={cut.poster ?? "/demo/review/aurum-poster.jpg"}
           className="aspect-video w-full object-cover"
           loop
           playsInline
