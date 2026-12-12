@@ -171,6 +171,24 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
 - Demo song `motans-poem` = The Motans feat. Irina Rimes "POEM" (most-viewed official video, ~82.9M; local demo only,
   `python -m backend.app.create.seed`). Hook 56.0-71.3 s (the chorus "Fii poezie-n viața mea ..."), 123 BPM.
 
+## Create fun formats (round 9) — skit / chaos-hook / caught-dancing
+- Done: formats in concepts (Claude writes only the jokes; lyric captions come from the timed lyrics via
+  `fun_caps`/`lyric_caps`; whole-song lyrics are sent so drops are real), renderers in render.py, CONTRACT §8
+  Format union + `drop` + `Render.sync`. Total cap default 14 USD. Second song `motans-jackpot` (The Motans
+  "Jackpot", 33.8M views; drop "trei, doi, unu, bum" at 55.5 s; `python -m backend.app.create.seed motans-jackpot`).
+- Proofs (web/public/demo/create/): motans-poem-skit ($1.30, 13.8 s), motans-jackpot-chaos-hook ($1.30, 14.0 s),
+  motans-jackpot-caught-dancing ($1.55, 12.0 s). Create ledger total $8.20.
+- chaos-hook sync: freeze starts at frame 156 (5.200 s), song downbeat measured at 5.184 s (-0.5 frame, OK).
+- LEFT / known issues (no fal needed to fix, re-edits reuse the cached clips):
+  1. chaos-hook impact detection uses the crash SOUND; Veo's audio lags, so the freeze shows the TV already on the
+     floor. Use visual impact instead (frame-difference spike / object motion) and freeze one frame before it.
+  2. chaos-hook prompt said "phone footage, handheld from a doorway" and Veo drew a phone with fake camera UI in
+     frame: prompts must say "the footage itself, no phone or camera UI visible".
+  3. cats differ between the chaos and couch shots (t2v twice): generate one still and use i2v for both.
+  4. caught-dancing contact sheet not reviewed yet (rendered OK, 12.0 s); singing-ugc blocked by OmniHuman v2
+     content check (partner_validation_failed).
+  5. ffmpeg 9 has no -vsync (use -fps_mode); librosa can't read mp4 (extract wav first) — both fixed.
+
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers
   a long segment; splitting moments into appearances would make it cheaper.

@@ -275,3 +275,24 @@ weight on the slate box with AURUM (hero choice, not an engine artifact).
 - **Pitch lift off by default** (`pitch_cap` 0): the formant-preserving shift sounded robotic to the user.
 - nano-banana-pro with aspect_ratio "auto" followed the PACKSHOT's 3:4 and re-framed the shot (bag 2x bigger):
   references now force the frame's own aspect ratio.
+
+### Studio bag swap (ai-video), how to run it (round 5 end state)
+1. Open selly-promo in the Studio, Plan tab (or ask the Director: "replace the chips bag in his hand with <product>").
+2. On the `blue-chips-bag` row, give the item a product image: **generate** (packshot) or the paperclip to upload one.
+   (No image means the engine makes a text-to-image packshot from the `change` text, +$0.15.)
+3. Switch the row **on**. The amber line shows the estimate (~$1.39 for 9.9 s); switching on sets `confirmCost: true`.
+   Leave the desk rows on or off as wanted (on means the bag is composited over the static-swap result).
+4. Press **RECAST**. The job log shows `ai-video: kling: rendering 3m10s (~40%)` heartbeats.
+- Cost per NEW product: Kling ~$1.40 (one ≤10 s chunk) + nano-banana-pro refs $0.30 (+$0.15 packshot) = ~$1.70-1.85.
+  The same product/prompt again: $0 (Kling + refs cached by source window, ref bytes, prompt).
+- Time: new product ~16 min (Kling ~12 min incl. queue, then repaint + loose pieces ~2-3 min); cached ~2-3 min.
+- Tested: CRUNCHO (green sour-cream & onion bag), `projects/_engine/api_test/cruncho/output.mp4`. No purple left in
+  the bag region (residue 0 frames), hands intact, flash frames 84-85 filled (SAM mask gap 600-601), QA gate clean,
+  loose chip in frames 0-27 recoloured to the new chip colour.
+- Loose-piece detector (`loose.py`): a held piece = an old-colour blob outside the pack, not on the head (Vision face
+  box + hair above), that moves EVERY frame (median step >= 8 px), cut at its first 5-frame static run; every track
+  scoring >= 60 % of the best is recoloured (selly-promo has TWO held chips: frames 0-27 and 101-138, both fixed in the CRUNCHO render).
+  `RECAST_LOOSE_DEBUG=1` prints the candidate list. Small leftovers: a dark rim on the chip edge in frame 0, and the
+  motion-blurred chip leaving the frame at 27.
+- Spend this round (fal): sync-2 $0.50, LatentSync probes ~$0.10, sync-3 x2 $2.67, CRUNCHO Kling $1.40 + refs $0.30
+  (+ earlier nano-banana probes). Failed calls (storage 403, exhausted balance) were not billed.
