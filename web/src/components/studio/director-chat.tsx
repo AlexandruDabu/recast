@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Paperclip, X } from "lucide-react";
+import { ArrowUp, Loader2, Paperclip, X } from "lucide-react";
+import type { Job } from "@/lib/api";
 import { LogoMark } from "@/components/hack/logo";
 import { Textarea } from "@/components/ui/textarea";
 import type { ChatMessage } from "@/lib/types";
@@ -12,6 +13,8 @@ export function DirectorChat({
   thinking,
   suggestions,
   note,
+  busy,
+  busyLabel,
   onSend,
 }: {
   messages: ChatMessage[];
@@ -19,6 +22,9 @@ export function DirectorChat({
   suggestions: string[];
   /** One line above the composer (e.g. the online demo's limits). */
   note?: string;
+  /** A render in progress: the composer is replaced by its progress until it ends. */
+  busy?: Job | null;
+  busyLabel?: string;
   onSend: (text: string, files: File[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -66,8 +72,10 @@ export function DirectorChat({
         )}
       </div>
 
+      {busy && <BusyPanel job={busy} label={busyLabel ?? "Rendering"} />}
+
       {/* composer */}
-      <div className="border-t border-border p-3">
+      <div className={cn("border-t border-border p-3", busy && "hidden")}>
         {messages.length <= 1 && !thinking && (
           <div className="mb-3 flex flex-wrap gap-1.5">
             {suggestions.map((s) => (
@@ -146,12 +154,15 @@ export function DirectorChat({
   );
 }
 
+const clock = (at: string) =>
+  at.includes("T") && !Number.isNaN(Date.parse(at)) ? new Date(at).toLocaleTimeString("en-GB", { hour12: false }) : at;
+
 function Message({ m }: { m: ChatMessage }) {
   if (m.role === "user") {
     return (
       <div className="flex justify-end">
         <div className="max-w-[85%] space-y-1">
-          <div className="label-mono text-right text-[9.5px] text-muted-foreground/60">you · {m.at}</div>
+          <div className="label-mono text-right text-[9.5px] text-muted-foreground/60">you · {clock(m.at)}</div>
           <div className="rounded-md rounded-tr-none border border-border bg-muted/60 px-3 py-2 text-[13px] text-foreground">
             {m.text}
           </div>
@@ -164,7 +175,7 @@ function Message({ m }: { m: ChatMessage }) {
       <LogoMark className="size-6 shrink-0 text-[12px]" />
       <div className="min-w-0 flex-1 space-y-2">
         <div className="label-mono flex items-center gap-2 text-[9.5px] text-muted-foreground/60">
-          <span className="text-primary/80">director</span> · {m.at}
+          <span className="text-primary/80">director</span> · {clock(m.at)}
           {m.simulated && (
             <span
               className="rounded-[2px] border border-amber/40 px-1 text-[8.5px] text-amber/90"
@@ -190,6 +201,27 @@ function Message({ m }: { m: ChatMessage }) {
           </details>
         )}
         <p className="text-[13px] leading-relaxed text-foreground/90">{m.text}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Shown instead of the composer while a version renders: no new changes until it's done. */
+function BusyPanel({ job, label }: { job: Job; label: string }) {
+  const pct = Math.round(Math.min(1, job.progress > 1 ? job.progress / 100 : job.progress) * 100);
+  const ended = job.status === "done" || job.status === "error";
+  return (
+    <div className="border-t border-border p-3">
+      <div className="rounded-md border border-primary/50 bg-primary/10 p-3 shadow-[0_0_24px_-10px_var(--signal)]">
+        <div className="flex items-center gap-2 font-mono text-[12.5px] font-semibold text-primary">
+          {ended ? <span>✓</span> : <Loader2 className="size-3.5 animate-spin" />}
+          {ended ? (job.status === "done" ? `${label}: done` : `${label}: failed`) : `${label} · ${pct}%`}
+        </div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-primary/15">
+          <div className="h-full bg-primary shadow-[0_0_10px_var(--signal)] transition-[width] duration-700" style={{ width: `${Math.max(pct, 3)}%` }} />
+        </div>
+        <div className="mt-2 truncate font-mono text-[10.5px] text-muted-foreground">› {job.log.at(-1) ?? job.stage ?? "queued"}</div>
+        <div className="mt-1.5 text-[11.5px] text-muted-foreground">New changes open up when this version is done. It runs on the laptop, so refreshing is safe.</div>
       </div>
     </div>
   );

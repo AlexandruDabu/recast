@@ -79,9 +79,29 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
         if (cancelled) return;
         const done = rs.filter((r) => r.status === "done" && r.output);
         setRenders(done);
-        for (const r of rs)
-          if ((r.status === "running" || r.status === "queued") && r.jobId)
-            trackJob({ id: r.jobId, label: `Recast v${r.version}`, href: `/studio/${id}`, startedAt: Date.parse(r.createdAt) });
+        const active = rs.find((r) => (r.status === "running" || r.status === "queued") && r.jobId);
+        if (active?.jobId) {
+          const jobId = active.jobId;
+          trackJob({ id: jobId, label: `Recast v${active.version}`, href: `/studio/${id}`, startedAt: Date.parse(active.createdAt) });
+          // follow it here too, alongside the rest of the load: RECAST and the chat stay locked until this version is done
+          void (async () => {
+            for (let misses = 0; !cancelled; ) {
+              try {
+                const j = await api.job(jobId);
+                misses = 0;
+                if (cancelled) return;
+                setRenderJob(j);
+                if (j.status === "done" || j.status === "error") {
+                  setTimeout(() => !cancelled && setRenderJob(null), 800);
+                  return;
+                }
+              } catch {
+                if (++misses > 40) return setRenderJob(null);
+              }
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+          })();
+        }
         if (done.length) setRender(done.at(-1)!);
         if (history.length > 1) setMessages(history);
         if (saved.length) setPlan((p) => (p.length ? p : saved));
@@ -233,6 +253,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
 
   // ── render ──────────────────────────────────────────────────────────────
   const recast = async () => {
+    if (renderJob) return; // one version at a time
     if (SHOWCASE && !(await laptopOnline())) {
       toast("Online demo", { description: "The laptop that renders is offline. Open a version to see finished renders." });
       return;
@@ -391,6 +412,8 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
                 <DirectorChat
                   messages={messages}
                   thinking={thinking}
+                  busy={renderJob}
+                  busyLabel={renderJob?.kind === "preview" ? "Previewing frames" : `Rendering v${(renders.at(-1)?.version ?? 0) + 1}`}
                   suggestions={project.suggestions}
                   note={SHOWCASE && laptop === false ? 'online demo · opens finished versions · try "now in English" or "one for Chio"' : undefined}
                   onSend={send}
