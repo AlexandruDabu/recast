@@ -512,7 +512,8 @@ type Song = {
 
 type Format = "pov-lyric" | "reaction" | "singing-ugc" | "mv-teaser" | "recast"
   | "skit" | "chaos-hook" | "caught-dancing"    // fun formats: the song is the payoff
-  | "cut-drop" | "reveal";                     // round 10 US UGC: hard cut / light reveal ON the drop
+  | "cut-drop" | "reveal" | "moment" | "talk-drop";   // round 10 US UGC: the drop lands on a cut, a light reveal,
+                                                    // a moment picked from the picture, or a volume-knob turn
 type Concept = {
   id: string; format: Format; title: string;
   hookLine: string;                          // on-screen text in the first second
@@ -525,6 +526,7 @@ type Concept = {
   spokenLine?: string;                       // reaction: the persona's line (first 4 s); then the song drops
   drop?: number;                             // fun formats: song time (s, on a beat) where the song/chorus hits
   afterLine?: string;                        // cut-drop / reveal: one small line after the drop (US English)
+  hookAll?: boolean;                         // keep the hook sticker on for the whole video
   v?: 2;                                     // chaos-hook v2 (round 10): ONE shot, shots[0] also has `still` (first-frame
                                              // prompt) and `moment` (what the freeze should show); edited in Remotion §8.1
 };
@@ -569,6 +571,15 @@ still (same people, faces, outfits); Veo 3.1 standard i2v, 1080p, no audio ($0.2
 flash + punch (no shake) on the cut frame, optional `afterLine`, end card. No karaoke. `sync = {cutSec, outFrame,
 songDrop, songStart}`. `reveal`: one Veo 3.1 first->last-frame shot (dim -> light); the drop lands on the frame where
 the light opens (steepest brightness rise); same edit.
+Round 10c (all US formats): the drop is a hard cut / hit with a small punch (1.04), NO flash, no shake.
+`moment`: one Veo 3.1 standard i2v shot (8 s, no audio) from a nano-banana-pro still; Claude vision picks the frame
+where `shots[0].moment` starts (coarse then frame-exact, from `shots[0].lo` s) and the song's drop lands on it; hook
+for the whole video. `talk-drop`: shot A = Veo 3.1 standard i2v WITH audio (the person's own line, lip-synced;
+$0.40/s), shot B = still edited from A, no audio. Scribe word timings give spoken karaoke captions (`lyric` style,
+English); the cut = the frame where the hand turns the volume knob (picked from the picture after the speech ends);
+the voice ends there and the song, ducked to x0.14 under the speech, swells to full on the cut. `sync` for these:
+`{momentFrame, momentSec, shotFps, outFrame, songDrop, songStart}` / `{cutSec, outFrame, knobFrame, speechEnd,
+songDrop, songStart}`. `hookAll?: boolean` keeps the hook sticker on for the whole video.
 
 ### 8.1 Edit layer: Remotion (`web/remotion/`, owner: frontend)
 
@@ -599,6 +610,7 @@ cd web && npx remotion render remotion/index.tsx UgcEdit <out.mp4> --props=<prop
   - `hook` is a white TikTok text sticker near the top.
   - `joke` is a big tilted sticker mid-frame.
   - `lyric` is word-by-word karaoke: uppercase, white with a black stroke, the current word in yellow. Pass `words` when you have word timings; otherwise words are spread by length.
+- `look: "phone"` (optional): muted colour, sensor grain, slight handheld drift, a little softness, so AI footage reads as a phone clip.
 - Drop: a white flash, a camera shake and a zoom punch, all on the frame `round(t × fps)`. Put the freeze still as an `image` shot with `move: "punch-in"`.
 - Example: `web/remotion/example.chaos.json` (public dir `projects/_create/motans-jackpot/renders/v79994c464a`), rendered at `web/public/demo/create/remotion-edit-test.mp4`.
 

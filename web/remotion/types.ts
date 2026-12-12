@@ -39,5 +39,8 @@ export type UgcEditProps = {
   captions: Caption[];
   drop?: Drop;
   grain?: boolean; // light film grain over everything, default false
+  // "phone": makes AI footage read as a phone clip: muted colour/contrast, sensor grain,
+  // a slight handheld wobble on every shot and a touch of softness. Default "clean".
+  look?: "clean" | "phone";
   endCard?: { title: string; artist: string; start: number };
 };

@@ -30,6 +30,7 @@ export function UgcEdit(props: UgcEditProps) {
   const frame = useCurrentFrame();
   const drop = props.drop;
   const D = drop ? Math.round(drop.t * fps) : -1;
+  const phone = props.look === "phone";
 
   // the drop shakes the whole frame (picture and captions), like a phone that got bumped
   let shakeX = 0;
@@ -43,12 +44,14 @@ export function UgcEdit(props: UgcEditProps) {
   return (
     <AbsoluteFill style={{ backgroundColor: "black", fontFamily }}>
       <AbsoluteFill style={{ transform: `translate(${shakeX}px, ${shakeY}px)` }}>
-        {props.shots.map((s, i) => (
-          <Sequence key={i} from={Math.round(s.at * fps)} durationInFrames={Math.max(1, Math.round(s.dur * fps))} layout="none">
-            <ShotView shot={s} drop={drop} />
-          </Sequence>
-        ))}
-        {props.grain && <Grain />}
+        <AbsoluteFill style={phone ? phonePicture(frame, fps) : undefined}>
+          {props.shots.map((s, i) => (
+            <Sequence key={i} from={Math.round(s.at * fps)} durationInFrames={Math.max(1, Math.round(s.dur * fps))} layout="none">
+              <ShotView shot={s} drop={drop} />
+            </Sequence>
+          ))}
+        </AbsoluteFill>
+        {(props.grain || phone) && <Grain strength={phone ? 0.09 : 0.12} />}
         {props.captions.map((c, i) => (
           <Sequence key={i} from={Math.round(c.start * fps)} durationInFrames={Math.max(1, Math.round((c.end - c.start) * fps))} layout="none">
             <CaptionView c={c} />
@@ -120,10 +123,23 @@ function Flash({ at }: { at: number }) {
   return <AbsoluteFill style={{ backgroundColor: "white", opacity: o }} />;
 }
 
-function Grain() {
+// a phone in a hand: slow few-pixel drift plus micro-jitter, slightly muted colour, a hair of softness.
+// The 1.04 scale hides the edges the drift would reveal.
+function phonePicture(frame: number, fps: number): CSSProperties {
+  const t = frame / fps;
+  const x = Math.sin(t * 0.9) * 5 + Math.sin(t * 2.3 + 1) * 2 + (noise(frame) - 0.5) * 1.2;
+  const y = Math.cos(t * 0.7) * 4 + Math.sin(t * 1.9 + 2) * 2 + (noise(frame + 7) - 0.5) * 1.2;
+  const r = Math.sin(t * 0.5) * 0.25;
+  return {
+    transform: `translate(${x}px, ${y}px) rotate(${r}deg) scale(1.04)`,
+    filter: "contrast(0.94) saturate(0.88) brightness(1.03) blur(0.35px)",
+  };
+}
+
+function Grain({ strength = 0.12 }: { strength?: number }) {
   const frame = useCurrentFrame();
   return (
-    <AbsoluteFill style={{ opacity: 0.12, mixBlendMode: "overlay", pointerEvents: "none" }}>
+    <AbsoluteFill style={{ opacity: strength, mixBlendMode: "overlay", pointerEvents: "none" }}>
       <svg width="100%" height="100%">
         <filter id="g">
           <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed={frame % 50} />
