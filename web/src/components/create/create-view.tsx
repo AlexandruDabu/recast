@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Loader2, Music2, Play, Plus, Upload, Wand2 } from "lucide-react";
 import { Frame, SectionLabel } from "@/components/hack/frame";
 import { pollJob, type Job } from "@/lib/api";
+import { VerticalPlayer } from "./vertical-player";
 import { createApi, FORMATS, isLegacy, formatLabel, mmss, type Concept, type CreateRender, type Format, type Song } from "@/lib/create";
 import { cn } from "@/lib/utils";
 
@@ -400,7 +401,7 @@ function ConceptCard({ c, renders, job, onRender }: { c: Concept; renders: Creat
           <div className="flex gap-2 overflow-x-auto">
             {done.map((r) => (
               <div key={r.id} className="w-[180px] shrink-0">
-                <video src={r.video} poster={r.poster} controls playsInline preload="metadata" className="aspect-[9/16] w-full rounded-sm border border-border bg-black object-cover" />
+                <VerticalPlayer src={r.video!} poster={r.poster} />
                 <div className="mt-1 font-mono text-[10px] text-muted-foreground">
                   {r.cost != null ? `$${r.cost.toFixed(2)}` : ""} {r.models?.join(" + ")}
                 </div>
