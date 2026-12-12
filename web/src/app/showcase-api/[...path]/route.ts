@@ -17,14 +17,15 @@ const keyOf = async (ctx: Ctx) => `/api/${(await ctx.params).path.join("/")}`;
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   const key = await keyOf(ctx);
-  const live = await viaLaptop(req, key, 8000);
+  const live = await viaLaptop(req, key, 25_000); // a laptop busy rendering answers slowly
   if (key === "/api/health") {
     const body = live?.ok ? await live.json().catch(() => null) : null;
     return NextResponse.json(body ? { ...body, via: "laptop" } : { ok: true, services: {}, via: "snapshot" });
   }
   if (live) return live;
   if (key in DATA) return NextResponse.json(DATA[key], { headers: { "x-recast-source": "snapshot" } });
-  return NextResponse.json({ error: `not in the showcase: ${key}` }, { status: 404 });
+  // not saved here (e.g. a live job): say "try again", not "doesn't exist"
+  return NextResponse.json(OFFLINE, { status: 503 });
 }
 
 async function write(req: NextRequest, ctx: Ctx) {

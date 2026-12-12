@@ -148,10 +148,17 @@ export const api = {
 
 /** Poll a job until done/error. Calls onUpdate on every tick. */
 export async function pollJob(jobId: string, onUpdate: (j: Job) => void, intervalMs = 1000): Promise<Job> {
+  // a busy laptop (or the bridge) can miss a beat mid-render: keep asking instead of calling the job failed
+  let misses = 0;
   for (;;) {
-    const j = await api.job(jobId);
-    onUpdate(j);
-    if (j.status === "done" || j.status === "error") return j;
-    await new Promise((r) => setTimeout(r, intervalMs));
+    try {
+      const j = await api.job(jobId);
+      misses = 0;
+      onUpdate(j);
+      if (j.status === "done" || j.status === "error") return j;
+    } catch (e) {
+      if (++misses >= 30) throw e;
+    }
+    await new Promise((r) => setTimeout(r, misses ? Math.min(intervalMs * 2 ** misses, 10_000) : intervalMs));
   }
 }
