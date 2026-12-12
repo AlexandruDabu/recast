@@ -5,10 +5,10 @@ frames -> Sonnet "watch" (summary, sponsor segments with transcript timestamps, 
 result is brief-independent and cached in projects/_scans/_videos/<videoKey>/ so a re-scan only refreshes live
 metrics (views) and re-runs the final Opus scoring against the new brief.
 Honesty: numbers (views, followers, durations, timestamps) come from the platform / transcript, never from the
-model. The rate is computed in code from real median views x a CPM assumption that is stated in `basis`."""
+model. Pricing (`rate` = likely ask, `value` = worth to the brand) is computed in pricing.py from real followers +
+typical settled views of the last ~30 posts (stats.typical_views); every benchmark is quoted as an assumption."""
 import re
 import shutil
-import statistics
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from .. import jobs, llm, media, storage
 from ..analyzer import transcribe as tr
 from ..config import FFMPEG, MODEL_PLANNER, MODEL_VISION, PROJECTS_DIR
-from . import sources
+from . import pricing, sources, stats
 from .sources import SourceError
 
 SCANS = PROJECTS_DIR / "_scans"
@@ -29,6 +29,7 @@ WATCH_V = 3               # bump to invalidate cached per-video analyses
 MAX_AUDIO_S = 40 * 60     # transcribe at most the first 40 min (cost cap)
 N_FRAMES = 10             # evenly spaced frames per video (+ up to 3 at sponsor-sounding lines)
 MAX_VIDEOS = 12
+PROFILE_POSTS = 30      # profile listing used for typical views + pricing (no downloads)
 
 _scribe_sem = threading.Semaphore(4)
 _watch_sem = threading.Semaphore(6)
@@ -246,7 +247,7 @@ class Ctx:
             self.steps[key] = steps
             active = [p for p in self.phase_of.values() if p != "done"]
             stage = min(active, key=self.ORDER.index) if active else "score"
-            self.job.progress(0.06 + 0.8 * sum(self.steps.values()) / (3 * self.n), stage)
+            self.job.progress(0.06 + 0.8 * min(1.0, sum(self.steps.values()) / (3 * max(self.n, len(self.steps)))), stage)
 
     def add_usage(self, u: dict | None = None, audio_s: float = 0):
         with self.lock:
@@ -418,10 +419,6 @@ class ScoreOut(BaseModel):
     reasons: list[SEvidence] = Field(description="3-6 reasons for the score, each tied to a video when possible")
     videos: list[SVideoFit]
     recast: list[SRecast] = Field(description="ALL videos with a timestamped external sponsor segment, ranked best first (max 5)")
-    cpmLow: float = Field(description="assumed price per 1000 views for a sponsored integration with this creator's market/size")
-    cpmHigh: float
-    cpmCurrency: str = Field(description="ISO currency for the creator's market, e.g. EUR")
-    cpmWhy: str = Field(description="justification of the CPM assumption in at most 12 words (market, format)")
 
 
 SCORE_SYSTEM = """You are a brand partnerships analyst. Score how well ONE creator fits a brand brief, using only the
@@ -437,8 +434,8 @@ Rules:
 - recast: rank every video that has a timestamped external sponsor segment (max 5, best first). Recast swaps the
   sponsor inside that existing video, so "why" weighs the segment (category match, how isolated/clean the read is,
   product visibility, views) and states any caveat about the rest of the video in the same sentence.
-- CPM: realistic sponsored-integration CPM for the creator's market and platform (Romania is much cheaper than US).
-  The rate itself is computed by code from real median views; you only give the CPM assumption.
+- Prices are computed elsewhere: never estimate fees, rates or CPMs. Views of videos posted under 7 days ago are
+  still climbing: judge reach from the profile's typical views, not from them.
 - Write in English. Never state numbers that are not in the input."""
 
 
@@ -446,6 +443,7 @@ def _video_block(rec: dict) -> str:
     m, w = rec["meta"], rec["watch"]
     rows = [f"VIDEO {rec['key']} | \"{m['title']}\" | {mmss(m['duration'])} | posted {m.get('postedAt') or '?'} | "
             + (f"{m['views']:,} views" if m.get("views") is not None else "views not reported")
+            + (" (under 7 days old: not settled)" if _fresh(m) else "")
             + f" | lang {w['language']} | hosts: {', '.join(w['hosts']) or '?'}",
             f"summary: {w['summary']}",
             f"format: {w['format']} | topics: {', '.join(w['topics'])} | tone: {', '.join(w['tone'])}"]
@@ -463,26 +461,58 @@ def _video_block(rec: dict) -> str:
     return "\n".join(rows)
 
 
-def _round_money(x: float) -> int:
-    step = 10 if x < 500 else 50 if x < 2000 else 100 if x < 20000 else 500
-    return int(round(x / step) * step)
+def _fresh(m: dict) -> bool:
+    t = stats.post_ts({"postedAt": m.get("postedAt")})
+    return t is not None and time.time() - t < stats.SETTLE_DAYS * 86400
 
 
-def score(scan_id: str, brief: str, recs: list[dict], channels: list[dict], log) -> tuple[dict, dict]:
-    views = [r["meta"]["views"] for r in recs if r["meta"].get("views") is not None]
-    med = int(statistics.median(views)) if views else None
+def profile_target(channels: list[dict], recs: list[dict]) -> dict | None:
+    """The profile whose listing prices the creator: the first profile URL, else the scanned videos' main account."""
+    for c in channels:
+        if c.get("_c"):
+            return c["_c"]
+    acc = [(r["meta"]["platform"], r["meta"].get("handle")) for r in recs if r["meta"].get("handle")]
+    if not acc:
+        return None
+    plat, h = max(set(acc), key=acc.count)
+    h = "@" + h.lstrip("@")
+    if plat == "youtube":
+        return {"platform": plat, "kind": "profile", "handle": h, "url": f"https://www.youtube.com/{h}/videos"}
+    if plat == "tiktok":
+        return {"platform": plat, "kind": "profile", "handle": h, "url": f"https://www.tiktok.com/{h}"}
+    return {"platform": plat, "kind": "profile", "handle": h, "url": f"https://www.instagram.com/{h.lstrip('@')}/"}
+
+
+def typical_from(prof: dict | None, recs: list[dict]) -> tuple[int | None, dict, str]:
+    """Typical settled views: the profile listing (last ~30 posts) when it worked, else the deep-scanned videos."""
+    if prof and prof.get("posts"):
+        v, b, _ = stats.typical_views(prof["posts"])
+        if v is not None:
+            return v, b, f"from the last {len(prof['posts'])} posts ({prof['source']})"
+    posts = [{"views": r["meta"].get("views"), "postedAt": r["meta"].get("postedAt"), "pinned": False} for r in recs]
+    v, b, _ = stats.typical_views(posts, ordered=False)
+    why = (prof or {}).get("error") or "profile listing unavailable"
+    return v, b, f"from only the {len(recs)} deep-scanned videos ({why})"
+
+
+def score(scan_id: str, brief: str, recs: list[dict], channels: list[dict], log,
+          prof: dict | None = None) -> tuple[dict, dict]:
     plats = sorted({r["meta"]["platform"] for r in recs})
     handles = [c["handle"] for c in channels if c.get("handle")] + [r["meta"]["handle"] for r in recs if r["meta"].get("handle")]
     handle = max(set(handles), key=handles.count) if handles else "unknown"
     names = [c["name"] for c in channels if c.get("name")] + [r["meta"]["channel"] for r in recs if r["meta"].get("channel")]
     name = max(set(names), key=names.count) if names else None
-    followers = next((c["followers"] for c in channels if c.get("followers") is not None), None)
+    followers = (prof or {}).get("followers")
+    if followers is None:
+        followers = next((c["followers"] for c in channels if c.get("followers") is not None), None)
     if followers is None:
         followers = next((r["meta"]["followers"] for r in recs if r["meta"].get("followers") is not None), None)
+    typ, vbasis, vfrom = typical_from(prof, recs)
 
     head = [f"BRIEF: {brief}", f"CREATOR: {name or '?'} ({handle}) on {', '.join(plats)}"
             + (f", {followers:,} followers" if followers is not None else ", followers not reported"),
-            f"SAMPLE: {len(recs)} videos" + (f", median views {med:,}" if med is not None else "")]
+            f"TYPICAL VIEWS: {typ:,} ({stats.describe(vbasis)} {vfrom})" if typ is not None else "TYPICAL VIEWS: unknown",
+            f"DEEP-SCANNED: {len(recs)} videos below"]
     content = "\n".join(head) + "\n\n" + "\n\n".join(_video_block(r) for r in recs)
     out, usage = llm.structured(MODEL_PLANNER, SCORE_SYSTEM, content, ScoreOut, effort="high", max_tokens=12000)
     log(f"score: {out.score}/100 ({usage['model']}, {usage['in']}+{usage['out']} tok)")
@@ -533,13 +563,22 @@ def score(scan_id: str, brief: str, recs: list[dict], channels: list[dict], log)
     audience = [{"label": a.label, "value": round(max(0.0, a.value) / total, 2)} for a in out.audience]
     langs = [r["watch"]["language"] for r in recs if r["watch"]["language"]]
 
-    rate = None
-    if med is not None and out.cpmHigh > 0 and out.cpmLow > 0:
-        lo, hi = sorted((out.cpmLow, out.cpmHigh))
-        cur = (out.cpmCurrency or "EUR").upper()[:3]
-        rate = {"low": _round_money(med / 1000 * lo), "high": _round_money(med / 1000 * hi), "currency": cur,
-                "basis": f"median {med:,} views over {len(views)} sampled video{'s' if len(views) != 1 else ''} × assumed {cur} {lo:g}-{hi:g} CPM "
-                         f"per integration ({out.cpmWhy.strip().rstrip('.')})"}
+    # brand-deal history: sponsored videos in the deep scan + disclosed (#ad, ...) posts in the profile listing
+    scanned_ids = {str(r["meta"].get("id")) for r in recs}
+    n_scan = sum(1 for r in recs if r["watch"]["sponsors"])
+    n_list = pricing.sponsored_in_listing([p for p in (prof or {}).get("posts") or [] if str(p["id"]) not in scanned_ids])
+    sponsored = n_scan + n_list
+    snote = ", ".join(x for x in ((f"{n_scan} in the deep scan ({', '.join(past[:4])})" if n_scan else ""),
+                                  (f"{n_list} more with a paid-partnership disclosure in the profile listing" if n_list else "")) if x)
+    language = max(set(langs), key=langs.count) if langs else ""
+    plat = (prof or {}).get("platform") or (plats[0] if len(plats) == 1 else max(plats, key=lambda p: sum(
+        1 for r in recs if r["meta"]["platform"] == p)))
+    fnote = (prof or {}).get("followersNote") or ("no profile listing" if not prof else None)
+    priced = pricing.price(plat, followers, typ, vbasis, vfrom, sponsored, snote, language, brief, fnote)
+    rate, value = priced["rate"], priced["value"]
+    log(f"pricing: typical views {typ if typ is None else f'{typ:,}'} ({stats.describe(vbasis)}) · followers "
+        f"{followers if followers is None else f'{followers:,}'} · tier {priced['rateInputs']['tier']} · "
+        f"ask {rate and (rate['low'], rate['high'])} · value {value and (value['low'], value['high'])}")
 
     report = {
         "id": scan_id,
@@ -550,7 +589,7 @@ def score(scan_id: str, brief: str, recs: list[dict], channels: list[dict], log)
         "brief": brief,
         "score": max(0, min(100, int(out.score))),
         "verdict": out.verdict,
-        "language": max(set(langs), key=langs.count) if langs else "",
+        "language": language,
         "audience": audience,
         "audienceBasis": out.audienceBasis,
         "style": out.style[:6],
@@ -559,8 +598,11 @@ def score(scan_id: str, brief: str, recs: list[dict], channels: list[dict], log)
         "pastSponsors": past,
         "videos": videos,
         "recast": recast,
-        "rate": rate,
-        "medianViews": med,
+        "rate": rate,                      # likely market ask per integration
+        "value": value,                    # what the views are worth to the brand
+        "rateInputs": priced["rateInputs"],
+        "medianViews": vbasis.get("median"),   # settled median (pins / <7-day posts excluded)
+        "typicalViews": typ,                   # the views number used for pricing (see rateInputs.viewsBasis)
     }
     return report, usage
 
@@ -619,14 +661,17 @@ def run(job: jobs.Job, scan_id: str, urls: list[str], brief: str, max_videos: in
     t0 = time.time()
     job.progress(0.01, "resolve", f"resolving {len(urls)} URL(s)")
     items: list[dict] = []
+    spares: list[dict] = []
     channels: list[dict] = []
     for raw in urls:
         try:
             c = sources.classify(raw)
             if c["kind"] == "profile":
-                info, vids = sources.list_profile(c, max_videos)
+                info, vids = sources.list_profile(c, max_videos, spare=4)
+                info["_c"] = c
                 channels.append(info)
-                items += vids
+                items += vids[:max_videos]
+                spares += vids[max_videos:]  # backups: TikTok photo posts can't be deep-scanned
                 job.log(f"{info['handle']}: {len(vids)} latest videos"
                         + (f" · {info['followers']:,} followers" if info.get("followers") is not None else ""))
             else:
@@ -645,22 +690,36 @@ def run(job: jobs.Job, scan_id: str, urls: list[str], brief: str, max_videos: in
     ctx = Ctx(job, len(items))
     recs: dict[int, dict] = {}
     failed: list[str] = []
+    pool = ThreadPoolExecutor(1, thread_name_prefix="profile")  # pricing stats: last ~30 posts + followers
+    fprof = pool.submit(sources.profile_stats, channels[0]["_c"], PROFILE_POSTS) if channels else None
     with ThreadPoolExecutor(max_workers=min(8, len(items)), thread_name_prefix="scan") as ex:
         futs = {ex.submit(process_video, it, ctx): i for i, it in enumerate(items)}
-        for f in as_completed(futs):
-            i = futs[f]
+        while futs:
+            f = next(as_completed(futs))
+            i = futs.pop(f)
             try:
                 recs[i] = f.result()
             except Exception as e:  # noqa: BLE001
                 failed.append(items[i]["url"])
                 ctx.log(f"skipped {items[i]['url']}: {type(e).__name__}: {str(e)[:200]}")
                 ctx.at(items[i].get("_key") or f"x{i}", "done", 3)
+                if spares:  # keep the deep scan at maxVideos: take the next listed post
+                    items.append(spares.pop(0))
+                    ctx.log(f"backfill: next listed post {items[-1]['url']}")
+                    futs[ex.submit(process_video, items[-1], ctx)] = len(items) - 1
     ordered = [recs[i] for i in sorted(recs)]
     if not ordered:
         raise jobs.JobFailed("could not fetch any of the videos. " + sources.PASTE_HINT)
 
+    target = profile_target(channels, ordered)
+    prof = fprof.result() if fprof else (sources.profile_stats(target, PROFILE_POSTS) if target else None)
+    pool.shutdown(wait=False)
+    if prof:
+        job.log(f"profile stats: {len(prof['posts'])} posts listed ({prof['source']}) · followers "
+                + (f"{prof['followers']:,}" if prof.get("followers") is not None else f"unavailable: {prof.get('followersNote')}")
+                + (f" · {prof['error']}" if prof.get("error") else ""))
     job.progress(0.88, "score", f"Opus: scoring {len(ordered)} videos against the brief")
-    report, usage = score(scan_id, brief, ordered, channels, job.log)
+    report, usage = score(scan_id, brief, ordered, channels, job.log, prof)
     ctx.add_usage(usage)
     base = load_report(scan_id) or {}
     report = {**report, "createdAt": base.get("createdAt") or storage.now_iso(), "status": "done", "jobId": job.id,

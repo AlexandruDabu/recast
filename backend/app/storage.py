@@ -69,7 +69,7 @@ def update_project(pid: str, **fields) -> dict:
         return save_project(p)
 
 
-DEMO_ORDER = ("selly-outro", "selly-intro")  # the demo clips always lead the list
+DEMO_ORDER = ("selly-promo", "selly-thanks", "selly-outro", "selly-intro")  # demo clips lead the list (10 s cuts first)
 
 
 def list_projects() -> list[dict]:

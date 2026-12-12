@@ -38,7 +38,7 @@ def _page(handle: str) -> dict | None:
 
 
 def _listing(handle: str) -> list[dict]:
-    d = C.ytdlp_json(["--flat-playlist", "--playlist-end", "12", f"https://www.tiktok.com/@{handle}"], timeout=60)
+    d = C.ytdlp_json(["--flat-playlist", "--playlist-end", "30", f"https://www.tiktok.com/@{handle}"], timeout=90)
     posts = []
     for e in (d or {}).get("entries") or []:
         cover = None

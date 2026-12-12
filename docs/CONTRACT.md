@@ -31,6 +31,9 @@ type Project = {
   status: "uploaded" | "analyzing" | "analyzed" | "rendering" | "error";
   pitch: Pitch; moments: Moment[]; transcript: TranscriptLine[];
   suggestions: string[];  // 3–4 one-click Director prompts
+  clip?: { start: number; end: number; sourceDuration: number };  // the part of the uploaded/fetched source kept
+  notice?: string;        // e.g. "kept 0.00-10.00s of 38.4s (clips are max 10s; ...)"
+  clipOf?: { project: string; offset: number };  // demo cuts: parent project + offset (seconds)
 };
 
 type PlanItem = {
@@ -77,10 +80,11 @@ type Render = { id: string; projectId: string; version: number; status: Job["sta
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/api/health` | | `{ ok, services: { fal, anthropic, elevenlabs, cobalt } }` |
+| GET | `/api/health` | | `{ ok, maxSeconds: 10, services: { fal, anthropic, elevenlabs, cobalt } }` |
 | GET | `/api/projects` | | `Project[]` |
 | GET | `/api/projects/{id}` | | `Project` |
-| POST | `/api/projects` | multipart `file` **or** JSON `{ url }` (cobalt / yt-dlp) | `{ project: Project, job: Job }` (analyze job started) |
+| POST | `/api/projects` | multipart `file` **or** JSON `{ url }` (cobalt / yt-dlp); optional `start` (s) | `{ project: Project, job: Job, maxSeconds, notice }` (analyze job started). **Clips are max 10 s**: the source is cut to [start, start+10] (first 10 s without `start`); `notice` says what was kept |
+| POST | `/api/projects/{id}/voice/script` | `{ start, end, brief, rules?, name?, speechStart?, speechEnd?, script?, takes? }` | `Job` → result `{ assetId, audio, script, qa, planItem }` (window re-voice, §4.1 "full") |
 | POST | `/api/projects/{id}/analyze` | | `Job` (re-run analysis) |
 | GET | `/api/jobs/{jobId}` | | `Job` (poll every ~1s) |
 | POST | `/api/projects/{id}/director` | `{ message: string, assetIds?: string[], history?: ChatMessage[] }` | `{ reply: ChatMessage, plan: PlanItem[] }` |
@@ -187,7 +191,37 @@ type ScanReport = {
   pastSponsors: string[];
   videos: ScanVideo[];
   recast: { videoId: string; why: string }[];        // sponsored videos worth re-sponsoring
-  rate?: { low: number; high: number; currency: string; basis: string } | null;  // basis states the assumption (e.g. median views × assumed CPM)
+  // Pricing: computed in code (backend/app/growth/pricing.py), never by the model. `basis` quotes every benchmark
+  // used, labelled ASSUMPTIONS, next to the real inputs. Both are per one integration / sponsored video.
+  rate?: Money | null;        // LIKELY ASK ("likely ask"): follower-tier rate card x followers, averaged 50/50 with
+                              // typical views x creator-ask CPM, +25% top creator (1M+ followers or views), +15%
+                              // proven brand deals (>= 2 sponsored posts seen). Market from brief/language (RO = EUR).
+  value?: Money | null;       // WORTH TO THE BRAND ("worth to you"): typical views x assumed brand CPM
+  rateInputs?: {
+    followers: number | null; // null only if the platform didn't return it (rate.basis then says why)
+    medianViews: number | null;   // median of the settled posts
+    typicalViews: number | null;  // the views number both prices use (see viewsBasis)
+    settledPosts: number;         // posts the typical views come from (= viewsBasis.n)
+    tier: "nano" | "micro" | "mid" | "macro" | "mega" | null;  // <10k, 10-50k, 50-250k, 250k-1M, 1M+ followers
+    viewsBasis: ViewsBasis;
+    platform: string; market: "RO" | "EU" | "US"; sponsoredPosts: number; viewsFrom: string;  // extras
+  } | null;
+  typicalViews?: number | null;   // = rateInputs.typicalViews; medianViews = rateInputs.medianViews
+};
+type Money = { low: number; high: number; currency: string; basis: string };
+// ONE rule for every views number that feeds fit, pricing or value (scan rate/value, Discover avgViews + engagement,
+// the negotiator's expected views): backend/app/growth/stats.py typical_views().
+//  1. drop pinned posts (platform flag: Apify TikTok `isPinned`, IG `latestPosts[].isPinned`; no flag (yt-dlp) ->
+//     the first 1-3 posts listed before a newer post are pins)  2. drop posts younger than 7 days (not settled)
+//  3. n >= 10: 10% trimmed mean (top and bottom 10% dropped); n < 10: median.
+// Pricing uses the profile listing (last ~30 posts, no downloads), not just the deep-scanned videos.
+type ViewsBasis = {
+  n: number;                  // posts used (after exclusions, before trimming)
+  excludedPinned: number; excludedFresh: number;
+  trimmed: number;            // posts dropped by the trim (top + bottom)
+  method: "trimmed_mean" | "median";
+  median: number;             // median of the n posts (always reported, for comparison)
+  unsettled?: true;           // no post was 7+ days old, so the fresh ones were used
 };
 
 type Terms = {
@@ -265,9 +299,11 @@ type CreatorHit = {
   platform: Platform; handle: string; name: string; url: string; avatar?: string | null;
   country?: string | null; language?: string | null;
   followers: number | null; avgViews: number | null; avgLikes: number | null; avgComments?: number | null;
-  engagement: number | null;  // %
+                              // avg* = TYPICAL values (ViewsBasis rule, §5): pins + <7-day posts excluded, trimmed
+  engagement: number | null;  // % = likes / views over the posts kept for avgViews (IG: avgLikes / followers)
   postsPer30d: number | null; lastPostAt: string | null;
-  sampled: number;            // posts the averages are computed from
+  sampled: number;            // posts the typical values are computed from
+  viewsBasis?: ViewsBasis | null;  // how avgViews was computed (null when the platform hides views, e.g. IG)
   metricsSource: "youtube-api" | "yt-dlp" | "apify" | "none";
   verified: boolean;          // metrics fetched from the platform (false = found via web, stats unavailable)
   fit: number;                // 0-100

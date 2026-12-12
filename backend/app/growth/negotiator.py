@@ -331,6 +331,15 @@ def _profile(body: dict) -> dict:
                   "audienceEst": hit.get("audienceEst"), "pastSponsors": hit.get("pastSponsors") or [],
                   "bio": hit.get("bio"), "avatar": hit.get("avatar"),
                   "recent": [{"title": x.get("title"), "views": x.get("views")} for x in (hit.get("recent") or [])[:8]]})
+    if body.get("scanId") and not body.get("discoverId"):  # deep scan: same typical-views rule as Discover
+        from . import scan as scan_mod
+        r = scan_mod.load_report(str(body["scanId"]))
+        if r and r.get("status") == "done":
+            p.update({"platform": p["platform"] or (r["platform"] if r.get("platform") != "mixed" else None),
+                      "name": r.get("name"), "followers": r.get("followers"),
+                      "avgViews": r.get("typicalViews") or r.get("medianViews"),
+                      "language": p["language"] or r.get("language"), "pastSponsors": r.get("pastSponsors") or [],
+                      "recent": [{"title": v.get("title"), "views": v.get("views")} for v in (r.get("videos") or [])[:8]]})
     for k in ("followers", "avgViews"):
         if body.get(k) is not None:
             try:
@@ -347,7 +356,7 @@ def _profile_text(d: dict) -> str:
     if p.get("followers"):
         rows.append(f"followers: {int(p['followers']):,}")
     if p.get("avgViews"):
-        rows.append(f"average views on recent posts (public): {int(p['avgViews']):,}")
+        rows.append(f"typical views on recent posts (public; pins and under-7-day posts excluded): {int(p['avgViews']):,}")
     if p.get("engagement"):
         rows.append(f"engagement: {p['engagement']}%")
     if p.get("country") or p.get("language"):

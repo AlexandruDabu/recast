@@ -4,6 +4,7 @@ exists, unless `fresh` asks for it. LLM stages (vision, merge) always re-run on 
 from pathlib import Path
 
 from .. import storage
+from ..config import MAX_SECONDS
 from ..jobs import Job, JobFailed
 from . import frames as frames_mod
 from . import ingest as ingest_mod
@@ -14,7 +15,8 @@ from . import transcribe as transcribe_mod
 from . import vision as vision_mod
 
 
-def analyze(job: Job, src: Path | None = None, url: str | None = None, fresh: set[str] | None = None) -> dict:
+def analyze(job: Job, src: Path | None = None, url: str | None = None, fresh: set[str] | None = None,
+            clip_start: float | None = None, clip_end: float | None = None) -> dict:
     pid = job.project_id
     pdir = storage.project_dir(pid)
     an = pdir / "analysis"
@@ -52,9 +54,13 @@ def analyze(job: Job, src: Path | None = None, url: str | None = None, fresh: se
             src = pdir / "source.mp4"
             if not src.exists():
                 raise JobFailed("no source video in project")
-        meta = ingest_mod.ingest(pdir, src, job.log)
+        meta = ingest_mod.ingest(pdir, src, job.log, clip_start, clip_end)
     storage.update_project(pid, duration=meta["duration"], fps=meta["fps"], width=meta["width"], height=meta["height"],
                            video=storage.files_url(pid, "source.mp4"), poster=storage.files_url(pid, "poster.jpg"))
+    if meta.get("clip"):
+        c = meta["clip"]
+        storage.update_project(pid, clip=c, notice=f"kept {c['start']:.2f}-{c['end']:.2f}s of a {c['sourceDuration']:.1f}s "
+                                                    f"source (clips are max {MAX_SECONDS:.0f}s)")
     if url or src and src.parent.name == "download":
         import shutil
         shutil.rmtree(pdir / "download", ignore_errors=True)

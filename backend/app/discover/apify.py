@@ -122,7 +122,7 @@ def tiktok_video_search(queries: list[str], hashtags: list[str], per: int = 15, 
     return list(by.values()), len(items)
 
 
-def tiktok_profiles(handles: list[str], per_profile: int = 10) -> dict[str, dict]:
+def tiktok_profiles(handles: list[str], per_profile: int = 20) -> dict[str, dict]:
     """handle(lower) → account dict, from the profile scraper (fallback when yt-dlp can't list a profile)."""
     if not handles:
         return {}
@@ -144,9 +144,13 @@ def tiktok_profiles(handles: list[str], per_profile: int = 10) -> dict[str, dict
     return out
 
 
-def tiktok_account(handle, name, followers, avatar, bio, badge, posts, source) -> dict:
-    posts = sorted([p for p in posts if not p.get("pinned")] or posts, key=lambda p: p.get("ts") or 0, reverse=True)[:12]
-    m = C.posts_metrics(posts)
+def tiktok_account(handle, name, followers, avatar, bio, badge, posts, source, ordered: bool = True) -> dict:
+    """posts in profile order (yt-dlp listing / profile scraper) or search order with Apify `isPinned` flags."""
+    m = C.posts_metrics(posts, ordered)
+    from ..growth.stats import pinned_by_order
+    pins = {id(p) for p in posts if p.get("pinned")} | ({id(posts[i]) for i in pinned_by_order(posts)}
+                                                       if ordered and not any(isinstance(p.get("pinned"), bool) for p in posts) else set())
+    posts = sorted([p for p in posts if id(p) not in pins] or posts, key=lambda p: p.get("ts") or 0, reverse=True)[:12]
     recent = []
     for p in posts:
         thumb = C.download(p.get("cover"), f"tt_{p['id']}.jpg") if p.get("cover") and len(recent) < 4 else None
@@ -208,8 +212,8 @@ def instagram_profiles(handles: list[str]) -> dict[str, dict]:
                           "comments": p.get("commentsCount"), "cover": p.get("displayUrl"),
                           "video": p.get("type") == "Video", "pinned": bool(p.get("isPinned")),
                           "isAd": bool(p.get("paidPartnership"))})
+        m = C.posts_metrics(posts)   # Instagram's isPinned flag excludes pins (verified on real data)
         posts = sorted([p for p in posts if not p["pinned"]] or posts, key=lambda p: p.get("ts") or 0, reverse=True)
-        m = C.posts_metrics(posts)
         basis = "views"
         if m["engagement"] is None and m["avgLikes"] is not None and i.get("followersCount"):
             # Instagram hides view counts from logged-out visitors: use the standard IG rate, likes / followers

@@ -81,7 +81,9 @@ def check(max_age: float = 20.0) -> dict:
         eng = {"ok": importlib.util.find_spec("engine.api") is not None}
     except Exception as e:  # noqa: BLE001
         eng = {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
+    from .config import MAX_SECONDS
     data = {
+        "maxSeconds": MAX_SECONDS,  # every clip (upload / URL import / demo) is cut to at most this length
         # core services required for analyze + director; cobalt is optional (yt-dlp fallback)
         "ok": all(res[k]["ok"] for k in ("anthropic", "elevenlabs", "fal")),
         "services": {k: v["ok"] for k, v in res.items()},

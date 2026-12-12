@@ -163,13 +163,19 @@ def _scan_context(scan_id: str | None) -> str:
         return "CREATOR SCAN: unavailable (do not cite any stats)."
     rows = [f"CREATOR SCAN of {r.get('name') or r['handle']} ({r['handle']}, {r['platform']})",
             f"followers: {r['followers']:,}" if r.get("followers") is not None else "followers: not reported",
-            f"median views per video: {r['medianViews']:,}" if r.get("medianViews") is not None else "median views: unknown",
+            (f"typical views per video: {r['typicalViews']:,} (pinned and under-7-day posts excluded, outliers trimmed)"
+             if r.get("typicalViews") is not None else
+             f"median views per video: {r['medianViews']:,}" if r.get("medianViews") is not None else "typical views: unknown"),
             f"fit score for this brief: {r['score']}/100. verdict: {r['verdict']}",
             f"style: {', '.join(r.get('style') or [])}",
             f"past sponsors seen: {', '.join(r.get('pastSponsors') or []) or 'none found'}"]
     if r.get("rate"):
         rt = r["rate"]
-        rows.append(f"estimated fair rate: {rt['currency']} {rt['low']:,}-{rt['high']:,} ({rt['basis']})")
+        label = "likely asking price (market rate)" if r.get("value") else "estimated fair rate"
+        rows.append(f"{label}: {rt['currency']} {rt['low']:,}-{rt['high']:,} ({rt['basis']})")
+    if r.get("value"):
+        vt = r["value"]
+        rows.append(f"what the views are worth to the brand: {vt['currency']} {vt['low']:,}-{vt['high']:,} ({vt['basis']})")
     rows.append("recent videos:")
     for v in r.get("videos", [])[:8]:
         rows.append(f"- \"{v['title']}\" ({v['views']:,} views)" if v.get("views") is not None else f"- \"{v['title']}\"")

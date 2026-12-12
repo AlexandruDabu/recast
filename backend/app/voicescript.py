@@ -160,12 +160,14 @@ def _his_level(ref: Path, a: float, b: float) -> float:
 
 
 def build(job: Job, p: dict, t0: float, t1: float, brief: str, rules: str, name: str,
-          speech_end: float | None = None, script_lines: dict | None = None, takes_n: int | None = None) -> dict:
-    """Window [t0, t1] of the video (WAV length); new speech must end by speech_end (default t1)."""
+          speech_end: float | None = None, script_lines: dict | None = None, takes_n: int | None = None,
+          speech_start: float | None = None) -> dict:
+    """Window [t0, t1] of the video (WAV length); new speech lives in [speech_start, speech_end] (default the
+    window), e.g. to skip the tail of a sentence the window cuts into."""
     import soundfile as sf
     pid = p["id"]
     pdir = storage.project_dir(pid)
-    S = slots(p, t0, speech_end or t1)
+    S = slots(p, speech_start or t0, speech_end or t1)
     if not S:
         raise JobFailed("no speech in that window")
     cues = [f"product held up to camera {a:.1f}-{b:.1f}s" for a, b in raised_intervals(p, t0, t1)]
@@ -362,19 +364,22 @@ def _finish(job: Job, p: dict, t0: float, t1: float, S: list[dict], brief: str, 
             "planItem": item}
 
 
-def remix(job: Job, p: dict, name: str, picks: dict[str, str]) -> dict:
-    """Re-assemble from the kept picked takes of earlier runs: picks = {slot: assetId of the run to take it from}."""
+def remix(job: Job, p: dict, name: str, picks: dict[str, str], window: tuple[float, float] | None = None,
+          take_name: dict[str, str] | None = None) -> dict:
+    """Re-assemble from the kept picked takes of earlier runs: picks = {slot: assetId of the run to take it from}.
+    window overrides the (first) run's window; take_name maps an assetId to the script name it was made under."""
     import soundfile as sf
     pdir = storage.project_dir(p["id"])
     adir = pdir / "assets"
     S, base = [], None
-    for slot, aid in picks.items():
+    for slot, ref in picks.items():
+        aid, src_slot = (ref.split(":", 1) + [slot])[:2]  # "assetId" or "assetId:slotInThatRun"
         al = storage.read_json(adir / f"{aid}.alignment.json")
         if not al:
             raise JobFailed(f"no alignment for {aid}")
         base = base or al
-        e = next(x for x in al["sentences"] if x["slot"] == slot)
-        f = adir / f"_{name}_{aid}_{slot}.wav"
+        e = next(x for x in al["sentences"] if x["slot"] == src_slot)
+        f = adir / f"_{(take_name or {}).get(aid, name)}_{aid}_{src_slot}.wav"
         x, _ = sf.read(f, dtype="float32")
         S.append({"id": slot, "start": e["origStart"], "end": e["origEnd"], "original": e["original"], "text": e["text"],
                   "gloss": e["gloss"], "hisRate": e["hisRate"], "hisPitch": e["hisF0Hz"], "rewrites": e["rewrites"],
@@ -383,7 +388,7 @@ def remix(job: Job, p: dict, name: str, picks: dict[str, str]) -> dict:
                            "speed": e["speed"], "db": _rms_db(x)},
                   "from": aid})
     S.sort(key=lambda x: x["start"])
-    w = base["window"]
+    w = {"start": window[0], "end": window[1]} if window else base["window"]
     doc = storage.read_json(pdir / f"{name}_script.json") or {}
     job.log("remix: " + ", ".join(f"{x['id']} from {x['from']}" for x in S))
     return _finish(job, p, w["start"], w["end"], S, doc.get("brief", ""), doc.get("rules", ""), name,

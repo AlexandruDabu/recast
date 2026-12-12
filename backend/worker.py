@@ -12,7 +12,8 @@ def _analyze(job: jobs.Job, params: dict):
     from backend.app.analyzer import pipeline
     src = Path(params["src"]) if params.get("src") else None
     try:
-        return pipeline.analyze(job, src=src, url=params.get("url"), fresh=set(params.get("fresh") or []))
+        return pipeline.analyze(job, src=src, url=params.get("url"), fresh=set(params.get("fresh") or []),
+                                clip_start=params.get("start"), clip_end=params.get("end"))
     finally:
         if src is not None and src.parent.name == "upload":
             shutil.rmtree(src.parent, ignore_errors=True)
@@ -33,7 +34,7 @@ def _voicescript(job: jobs.Job, params: dict):
     p = storage.load_project(job.project_id)
     return voicescript.build(job, p, float(params["start"]), float(params["end"]), params["brief"],
                              params.get("rules") or "", params.get("name") or "promo", params.get("speechEnd"),
-                             params.get("script"), params.get("takes"))
+                             params.get("script"), params.get("takes"), params.get("speechStart"))
 
 
 def _preview(job: jobs.Job, params: dict):

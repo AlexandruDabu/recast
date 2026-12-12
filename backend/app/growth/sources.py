@@ -106,8 +106,8 @@ def video_key(platform: str, vid: str) -> str:
 
 # ---------------- profile listing ----------------
 
-def list_profile(c: dict, n: int) -> tuple[dict, list[dict]]:
-    """Latest n videos of a channel/profile -> (channel info, [{platform, id, url, title?, duration?, views?}])."""
+def list_profile(c: dict, n: int, spare: int = 0) -> tuple[dict, list[dict]]:
+    """Latest n (+ spare backups) videos of a channel/profile -> (channel info, [{platform, id, url, title?, ...}])."""
     r = _ytdlp(["--flat-playlist", "--playlist-end", str(n + 4), "-J", c["url"]], timeout=120)
     if r.returncode != 0 or not r.stdout.strip():
         why = "needs a logged-in session" if c["platform"] == "instagram" else _err_tail(r)
@@ -136,7 +136,105 @@ def list_profile(c: dict, n: int) -> tuple[dict, list[dict]]:
                 or (f"https://www.tiktok.com/@{user}/video/{e['id']}" if plat == "tiktok" else e.get("url"))
             vids.append({"platform": plat, "id": e["id"], "url": url, "title": e.get("title") or e.get("description"),
                          "duration": e.get("duration"), "views": e.get("view_count")})
-    return info, vids[:n]
+    return info, vids[:n + spare]
+
+
+# ---------------- profile stats (pricing; no downloads) ----------------
+
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/131.0.0.0 Safari/537.36")
+
+
+def _tiktok_followers(user: str) -> int | None:
+    """Exact follower count from the public profile page's rehydration JSON (TikTok blocks now and then: retried)."""
+    for _ in range(3):
+        try:
+            r = httpx.get(f"https://www.tiktok.com/@{user}", headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
+                          timeout=20, follow_redirects=True)
+            m = re.search(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
+            if m:
+                ud = json.loads(m.group(1))["__DEFAULT_SCOPE__"]["webapp.user-detail"]
+                st = (ud.get("userInfo") or {}).get("statsV2") or (ud.get("userInfo") or {}).get("stats") or {}
+                if st.get("followerCount") is not None:
+                    return int(st["followerCount"])
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _youtube_rss(channel_id: str) -> dict[str, dict]:
+    """Exact views + publish time of the latest 15 uploads (the tab listing rounds views, dates are approximate)."""
+    try:
+        r = httpx.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}", timeout=15)
+    except Exception:  # noqa: BLE001
+        return {}
+    out = {}
+    for e in re.findall(r"<entry>(.*?)</entry>", r.text, re.S):
+        vid = re.search(r"<yt:videoId>([\w-]{11})</yt:videoId>", e)
+        pub = re.search(r"<published>([^<]+)</published>", e)
+        views = re.search(r'<media:statistics views="(\d+)"', e)
+        if vid:
+            out[vid.group(1)] = {"views": int(views.group(1)) if views else None,
+                                 "ts": datetime.fromisoformat(pub.group(1)).timestamp() if pub else None}
+    return out
+
+
+def profile_stats(c: dict, n: int = 30) -> dict:
+    """Followers + views/dates of the last n posts IN PROFILE ORDER (pins first), from the cheap profile listing.
+    -> {platform, handle, followers, followersNote, posts: [{id, views, likes, ts, pinned, text}], source, error?}.
+    Never raises; missing numbers stay None and `followersNote` / `error` say why."""
+    plat = c["platform"]
+    out = {"platform": plat, "handle": c.get("handle"), "followers": None, "followersNote": None, "posts": [],
+           "source": None}
+    if plat == "instagram":
+        out.update(error="Instagram profile listing needs a logged-in session",
+                   followersNote="Instagram profile needs a logged-in session")
+        return out
+    args = ["--flat-playlist", "--playlist-end", str(n), "-J"]
+    if plat == "youtube":
+        args += ["--extractor-args", "youtubetab:approximate_date"]
+    d = None
+    for _ in range(2):
+        try:
+            r = _ytdlp(args + [c["url"]], timeout=120)
+        except SourceError:
+            continue
+        if r.returncode == 0 and r.stdout.strip():
+            d = json.loads(r.stdout)
+            if d.get("entries"):
+                break
+    entries = [e for e in ((d or {}).get("entries") or []) if e and e.get("id")]
+    entries = [e for e in entries if e.get("live_status") not in ("is_upcoming", "is_live")]
+    if plat == "youtube":
+        out["followers"] = (d or {}).get("channel_follower_count")
+        out["handle"] = (d or {}).get("uploader_id") or c.get("handle")
+        out["source"] = "YouTube channel tab (yt-dlp)"
+        exact = _youtube_rss(d["channel_id"]) if d and d.get("channel_id") else {}
+        for e in entries:
+            x = exact.get(e["id"]) or {}
+            out["posts"].append({"id": e["id"], "views": x.get("views") if x.get("views") is not None else e.get("view_count"),
+                                 "likes": None, "ts": x.get("ts") or e.get("timestamp"), "pinned": False,
+                                 "text": e.get("title") or ""})
+        if exact:
+            out["source"] += f" + RSS exact views for the latest {sum(1 for e in entries if e['id'] in exact)}"
+        if out["followers"] is None:
+            out["followersNote"] = "YouTube did not return a subscriber count (hidden or listing failed)"
+    else:
+        user = (c.get("handle") or "").lstrip("@") or (entries[0].get("uploader") if entries else "") or ""
+        out["handle"] = "@" + user if user else c.get("handle")
+        out["source"] = "TikTok profile listing (yt-dlp)"
+        for e in entries:  # yt-dlp gives no pinned flag: stats.pinned_by_order finds pins from the listing order
+            out["posts"].append({"id": str(e["id"]), "views": e.get("view_count"), "likes": e.get("like_count"),
+                                 "comments": e.get("comment_count"), "ts": e.get("timestamp"), "pinned": None,
+                                 "text": e.get("description") or e.get("title") or ""})
+        out["followers"] = _tiktok_followers(user) if user else None
+        if out["followers"] is None:
+            out["followers"] = next((e.get("channel_follower_count") for e in entries if e.get("channel_follower_count")), None)
+        if out["followers"] is None:
+            out["followersNote"] = "TikTok profile page did not return a follower count after 3 tries"
+    if not entries:
+        out["error"] = f"profile listing failed for {c.get('handle') or c['url']}"
+    return out
 
 
 # ---------------- metadata ----------------

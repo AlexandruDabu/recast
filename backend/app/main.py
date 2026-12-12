@@ -99,14 +99,31 @@ def get_project(pid: str):
     return public_project(_project_or_404(pid))
 
 
+def _start_param(v) -> float | None:
+    if v in (None, ""):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "start must be a number of seconds")
+    if f < 0:
+        raise HTTPException(400, "start must be >= 0")
+    return f
+
+
 @app.post("/api/projects")
 async def create_project(req: Request):
+    """multipart file or JSON {url}; optional start (s): the clip kept is [start, start + MAX_SECONDS]."""
+    from .analyzer.ingest import clip_range
+    from .config import MAX_SECONDS
+    from . import media
     ctype = req.headers.get("content-type", "")
     if ctype.startswith("multipart/form-data"):
         form = await req.form()
         f = form.get("file")
         if f is None or not hasattr(f, "filename"):
             raise HTTPException(400, "multipart field 'file' is required")
+        start = _start_param(form.get("start"))
         name = Path(f.filename or "upload.mp4").name
         title = (form.get("title") or Path(name).stem).strip()
         pid = f"{_slug(title)}-{storage.new_id()[:6]}"
@@ -115,17 +132,33 @@ async def create_project(req: Request):
         up.parent.mkdir(parents=True, exist_ok=True)
         with open(up, "wb") as out:
             shutil.copyfileobj(f.file, out, 1 << 20)
-        job = jobs.spawn(jobs.Job("analyze", pid), "analyze", {"src": str(up)})
+        try:
+            dur = media.probe(up)["duration"]
+        except Exception:  # noqa: BLE001
+            dur = None
+        if dur:
+            s0, e0, capped = clip_range(dur, start)
+            notice = (f"kept {s0:.2f}-{e0:.2f}s of {dur:.1f}s (clips are max {MAX_SECONDS:.0f}s"
+                      + ("; send 'start' to pick another part)" if start is None else ")")) if capped else None
+        else:
+            notice = None
+        job = jobs.spawn(jobs.Job("analyze", pid), "analyze", {"src": str(up), "start": start})
     else:
         body = await _json(req)
         url = (body.get("url") or "").strip()
         if not re.match(r"^https?://", url):
             raise HTTPException(400, "send multipart 'file' or JSON {url: 'https://...'}")
+        start = _start_param(body.get("start"))
         pid = f"{_url_slug(url)}-{storage.new_id()[:6]}"
         p = storage.new_project(pid, title=body.get("title") or url, source=url, creator=body.get("creator") or "")
-        job = jobs.spawn(jobs.Job("analyze", pid), "analyze", {"url": url})
+        job = jobs.spawn(jobs.Job("analyze", pid), "analyze", {"url": url, "start": start})
+        notice = (f"clips are max {MAX_SECONDS:.0f}s: keeping " + (f"{start:.2f}-{start + MAX_SECONDS:.2f}s"
+                  if start is not None else f"the first {MAX_SECONDS:.0f}s (send 'start' to pick another part)")
+                  + " of the downloaded video")
+    if notice:  # the worker's ingest stage logs the exact cut in the job log too
+        storage.update_project(pid, notice=notice)
     p = storage.update_project(pid, status="analyzing")
-    return {"project": public_project(p), "job": job.public()}
+    return {"project": public_project(p), "job": job.public(), "maxSeconds": MAX_SECONDS, "notice": notice}
 
 
 @app.post("/api/projects/{pid}/analyze")
@@ -204,7 +237,7 @@ def get_assets(pid: str):
 @app.post("/api/projects/{pid}/voice/script")
 async def voice_script(pid: str, req: Request):
     """New script for a window, voiced in the creator's clone -> Job (kind asset) -> result {assetId, audio, script,
-    qa, planItem}. Body: {start, end, brief, rules?, name?, speechEnd?, script?: {slot: text}, takes?}."""
+    qa, planItem}. Body: {start, end, brief, rules?, name?, speechStart?, speechEnd?, script?: {slot: text}, takes?}."""
     from .jobs import Job
     p = _project_or_404(pid)
     body = await _json(req)
@@ -219,7 +252,7 @@ async def voice_script(pid: str, req: Request):
     jobs.spawn(job, "voicescript", {"start": t0, "end": min(t1, p["duration"]), "brief": body["brief"],
                                     "rules": body.get("rules") or "", "name": body.get("name") or "promo",
                                     "speechEnd": body.get("speechEnd"), "script": body.get("script"),
-                                    "takes": body.get("takes")})
+                                    "takes": body.get("takes"), "speechStart": body.get("speechStart")})
     return job.public()
 
 

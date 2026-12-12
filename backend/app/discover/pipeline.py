@@ -16,7 +16,8 @@ from . import common as C
 from .schemas import RankBatch, SearchPlan
 
 PUBLIC = ["id", "platform", "handle", "name", "url", "avatar", "country", "language", "followers", "avgViews",
-          "avgLikes", "avgComments", "engagement", "postsPer30d", "lastPostAt", "sampled", "metricsSource", "verified"]
+          "avgLikes", "avgComments", "engagement", "postsPer30d", "lastPostAt", "sampled", "metricsSource", "verified",
+          "viewsBasis"]
 RANK_BATCH = 8
 FIRST_BATCH = 4      # first rank call fires early so creators show up fast
 MIN_FIT = 30         # below this the AI judged the account a poor fit → moved to `rejected` with its reason
@@ -860,7 +861,7 @@ def account_text(a: dict, plan: SearchPlan | None) -> str:
     L = [f"\n### id={a['id']} · {a['platform']} · \"{a['name']}\"" + (" · platform-verified badge" if a.get("_badge") else "")]
     if a.get("verified") and a.get("sampled"):
         age = C.days_ago(C.parse_iso(a.get("lastPostAt")))
-        L.append(f"metrics: followers {C.fmt_n(a.get('followers'))} · avg views {C.fmt_n(a.get('avgViews'))} "
+        L.append(f"metrics: followers {C.fmt_n(a.get('followers'))} · typical views {C.fmt_n(a.get('avgViews'))} "
                  f"(last {a['sampled']} posts) · avg likes {C.fmt_n(a.get('avgLikes'))} · engagement "
                  f"{a.get('engagement') if a.get('engagement') is not None else 'n/a'}% · posts/30d {a.get('postsPer30d')} · "
                  f"last post {int(age) if age is not None else '?'} days ago · formats {'/'.join(a.get('formats') or []) or '?'}")

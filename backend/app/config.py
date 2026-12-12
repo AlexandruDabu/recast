@@ -25,3 +25,4 @@ FFMPEG = "ffmpeg"
 FFPROBE = "ffprobe"
 
 CORS_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+MAX_SECONDS = 10.0  # every clip (upload, URL import, demo) is cut to at most this many seconds

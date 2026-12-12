@@ -129,12 +129,49 @@ def _prompt_for(m: dict) -> str:
     return re.sub(r"\b(handheld|held|deluxe)\b", "", t).strip() or "product"
 
 
+def _parent_track(pid: str, m: dict, meta: dict, log) -> list[dict] | None:
+    """A cut of another project (project.clipOf = {project, offset}) reuses that project's track (shifted), so the
+    10 s demo cuts need no SAM 3 call."""
+    p = storage.load_project(pid) or {}
+    c = p.get("clipOf")
+    if not c:
+        return None
+    parent = storage.load_project(c["project"]) or {}
+    off, dur = float(c["offset"]), meta["duration"]
+    best, best_n = None, 0
+    for pm in parent.get("moments", []):
+        if pm.get("lane") != m["lane"] or not pm.get("track"):
+            continue
+        keys = [{**k, "t": round(k["t"] - off, 3)} for k in pm["track"] if off - 1e-3 <= k["t"] <= off + dur + 1e-3]
+        if len(keys) > best_n:
+            best, best_n = (pm["id"], keys), len(keys)
+    if not best:
+        return None
+    log(f"track: {m['id']} reuses {c['project']}/{best[0]} ({best_n} keys, shifted by -{off:.2f}s)")
+    return best[1]
+
+
 def add_tracks(pdir: Path, pid: str, meta: dict, moments: list[dict], log) -> int:
     moving = [m for m in moments if "ai-video" in m.get("methods", []) and m["lane"] in ("product", "screen")]
     by_id = {m["id"]: m for m in moments}
     n = 0
     for m in moving:
         prompt = _prompt_for(m)
+        inherited = _parent_track(pid, m, meta, log)
+        if inherited:
+            m["track"] = inherited
+            m["start"] = round(min(m["start"], inherited[0]["t"]), 2)
+            m["end"] = round(min(meta["duration"], max(m["end"], inherited[-1]["t"] + 1.0 / meta["fps"])), 2)
+            n += 1
+            for lid in m.get("links", []):
+                lm = by_id.get(lid)
+                if lm and lm["lane"] == "logo" and "ai-video" in lm.get("methods", []) and "track" not in lm:
+                    lm["track"], lm["start"], lm["end"] = inherited, m["start"], m["end"]
+                    n += 1
+            continue
+        if (storage.load_project(pid) or {}).get("clipOf"):
+            log(f"track: {m['id']}: no matching track in the parent project; skipping SAM 3 for a demo cut")
+            continue
         try:
             video, t0 = _segment(pdir, meta, m)
             raw = sam3_raw(pdir, pid, prompt, video, log)

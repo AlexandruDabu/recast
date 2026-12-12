@@ -6,7 +6,8 @@ FastAPI on :8000. API + shapes: `docs/CONTRACT.md` (implemented exactly; extra f
 ```bash
 # from repo root
 .venv/bin/python -m uvicorn backend.app.main:app --port 8000 --reload --reload-dir backend
-.venv/bin/python -m backend.seed                      # (re)seed selly-outro + selly-intro (cached stages reused)
+.venv/bin/python -m backend.seed                      # (re)seed all demos (cached stages reused)
+.venv/bin/python -m backend.seed selly-promo selly-thanks   # the 10 s demo cuts (cut from clips/ into the project)
 .venv/bin/python -m backend.seed selly-intro --fresh llm   # force vision+merge again (or: all, shots, frames, ocr)
 ```
 Jobs (analyze / asset / preview / render) run in a **detached worker process** (`python -m backend.worker <pid> <jobId>`,
@@ -111,6 +112,25 @@ Extras (read-only helpers): `GET /api/projects/{id}/jobs`, `GET /api/projects/{i
 - Final selly-outro render with the round-3 voice + engine splice fix: r9b6e0bc075 (v3, 3 min, lip sync from the
   engine cache; bit-identical to v2 rc09c323bb4).
 - Line fit tested: intro 1.8 s thank-you x1.26 → one rewrite → x1.01 (7 s); outro Untold CTA fits at x0.97 with no rewrite.
+
+## 10 s clips (round 6)
+- `config.MAX_SECONDS = 10`; `GET /api/health` → `maxSeconds`. `POST /api/projects` (multipart field or JSON) takes an
+  optional `start` (s): ingest cuts [start, start+10] (frame-accurate re-encode, `media.cut`). Without `start`, a source
+  longer than 10 s keeps the first 10 s. Response carries `maxSeconds` + `notice`; the project gets `clip`
+  `{start,end,sourceDuration}` + `notice`; the job log has `clip: keeping a-b s`. Re-analysis never cuts again.
+- Demo cuts (seed.py DEMOS with `start/end/clipOf`): `selly-promo` = A_intro_chips 20.64-30.64,
+  `selly-thanks` = G_outro_desk 27.30-33.30. `clipOf {project, offset}` makes the track stage reuse the parent's
+  SAM 3 track (shifted), never a new SAM 3 call. voice.json copied from `projects/_voices/selly.json`.
+  `DEMO_ORDER` puts them first in `/api/projects`; the long projects stay on disk.
+- 10 s promo vocal for selly-intro window 20.64-30.64: asset `ab39cdd5336` (promo10_script.json/.txt). New
+  `speechStart` on `/voice/script` skips his sentence tail at the window start; `remix()` takes `window`,
+  `take_name` and `"assetId:slot"` refs to reuse takes across runs.
+- Same vocal also registered in `selly-promo` (asset `ab39cdd5336`, replace full 0-10 s, speech 0.90-9.47,
+  `projects/selly-promo/promo10_script.json`, planItem on moment `deluxe-range-pitch`).
+- Seeded results: selly-promo = 5 moments (desk dessert set + logos static; handheld chips bag + its label tracked,
+  251 keys reused from selly-intro; speech "deluxe-range-pitch" 0-9.98). selly-thanks = 4 moments (dessert stack +
+  logos static; "Deci susțineți industria asta." 0.08-1.42; Lidl thank-you CTA 1.48-5.82). Frames and word times
+  match the parents (cut verified by pixel diff ~1/255 and transcript offsets).
 
 ## Open
 - Long videos: the handheld-product moment can span a long range (the bag reappears), so SAM 3 still covers

@@ -184,20 +184,22 @@ def fmt_n(n) -> str:
     return str(int(n))
 
 
-def posts_metrics(posts: list[dict]) -> dict:
-    """posts: [{views, likes, comments, ts}] newest first. Averages skip posts younger than 48h
-    (their counts are still climbing) when at least 3 older posts exist."""
-    dated = [p for p in posts if p.get("ts")]
-    older = [p for p in posts if p.get("ts") and days_ago(p["ts"]) >= 2]
-    sample = older if len(older) >= 3 else posts
-    views = [p.get("views") for p in sample if p.get("views") is not None]
-    likes = [p.get("likes") for p in sample if p.get("likes") is not None]
-    comments = [p.get("comments") for p in sample if p.get("comments") is not None]
-    avg_views, avg_likes = mean(views), mean(likes)
+def posts_metrics(posts: list[dict], ordered: bool = True) -> dict:
+    """posts: [{views, likes, comments, ts, pinned?}] IN PROFILE ORDER (pins first) when ordered=True.
+    Same rule as the deep scan (growth.stats.typical): pinned posts (flag, else listing order) and posts under 7 days
+    are excluded; n >= 10 -> 10% trimmed mean, else median. `avgViews`/`avgLikes` are these typical values;
+    engagement = likes / views over the posts kept for the typical views."""
+    from ..growth import stats as S
+    v, vbasis, kept = S.typical(posts, "views", ordered)
+    lk, lbasis, _ = S.typical(posts, "likes", ordered)
+    cm, _, _ = S.typical(posts, "comments", ordered)
     eng = None
-    paired = [p for p in sample if p.get("views") and p.get("likes") is not None]
+    paired = [p for p in kept if p.get("views") and isinstance(p.get("likes"), (int, float))]
     if paired:
         eng = 100 * sum(p["likes"] for p in paired) / sum(p["views"] for p in paired)
+    pins = {i for i, p in enumerate(posts) if p.get("pinned")} if any(isinstance(p.get("pinned"), bool) for p in posts) \
+        else (S.pinned_by_order(posts) if ordered else set())
+    dated = [p for i, p in enumerate(posts) if p.get("ts") and i not in pins]
     last = max((p["ts"] for p in dated), default=None)
     per30 = None
     if dated:
@@ -208,11 +210,11 @@ def posts_metrics(posts: list[dict]) -> dict:
         else:
             per30 = sum(1 for t in ts if days_ago(t) <= 30)
     return {
-        "avgViews": rnd(avg_views), "avgLikes": rnd(avg_likes),
-        "avgComments": rnd(mean(comments)) if comments else None,
+        "avgViews": v, "avgLikes": lk, "avgComments": cm,
         "engagement": rnd(eng, 2) if eng is not None else None,
         "postsPer30d": rnd(per30, 1) if per30 is not None else None,
-        "lastPostAt": iso(last), "sampled": max(len(views), len(likes)),
+        "lastPostAt": iso(last), "sampled": max(vbasis["n"], lbasis["n"]),
+        "viewsBasis": vbasis if vbasis["n"] else None,
     }
 
 

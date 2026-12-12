@@ -86,6 +86,16 @@ curl -X POST localhost:8000/api/discover -H 'Content-Type: application/json' -d 
   reports it (YouTube Data API key, or the Apify TikTok profile scraper `region`).
 - `cost.usd` in the result covers Claude only. Apify spend for the demo query: ~$0.28 TikTok search + ~$0.1 IG.
 
+## Typical views (shared rule)
+`avgViews` / `avgLikes` / `avgComments` are typical values from `backend/app/growth/stats.py` (same rule as the deep
+scan's pricing): pinned posts dropped (Apify `isPinned` on TikTok items and IG `latestPosts`, verified on real data;
+yt-dlp listings have no flag -> listing-order heuristic, and none of the checked listings contained pins), posts under
+7 days dropped, n >= 10 -> 10% trimmed mean, else median. `engagement` = likes / views over the posts kept. Hits carry
+`viewsBasis {n, excludedPinned, excludedFresh, trimmed, method, median}`. The yt-dlp TikTok listing now reads 30 posts
+(free, ~2-6 s); the Apify profile scraper fallback reads 20 per profile (was 10). IG gives 12 posts and no views.
+Presets were recomputed in place on Dec 12 (TikTok: free yt-dlp re-list; IG: stored posts). The ranker's `why` text
+of ~11 hits still quotes the old averages; a `reuseFrom` re-score (~$0.35 Claude each, no Apify) refreshes it.
+
 ## Extra (additive) fields
 Result: `jobId, sources{platform: how}, plan{niche, excludeKeywords, competitors, aiSuggested}, ranked,
 firstResultsAt, elapsed, cost{usd}, finishedAt, error`. List endpoint: `rejectedCount` (and `rejected` emptied).

@@ -34,7 +34,8 @@ curl -s localhost:8000/api/deals ; curl -s localhost:8000/api/deals/<dealId>
   `clips/source.mp4` (`projects/_scans/_videos/yt-NMRzdeCzjA0/hq.mp4`), so `/recast` on it needs no download.
 - **Sample dealId: `d31cb0a4d7a`** (AURUM x Selly Show, 3 simulated rounds -> agreed, license filled).
 - The demo video is on **Selly Show** (@SellyShow, 567K subs), not the main @selly channel.
-- Also cached: `s47dfefaa98` = Selly's TikTok (@selly, 2 latest videos via cobalt; a Coca-Cola holiday read found).
+- Also cached: `s47dfefaa98` = Selly's TikTok (@selly, 6 latest videos via cobalt, AURUM brief; a Coca-Cola holiday
+  read found; 2 photo-carousel posts were skipped and backfilled with the next listed videos).
 - Cached per-video analyses mean re-running the same scan costs ~60 s / ~$0.15 (only metrics refresh + Opus).
 
 ## How the scan works
@@ -50,8 +51,9 @@ curl -s localhost:8000/api/deals ; curl -s localhost:8000/api/deals/<dealId>
    disclosure, verbatim evidence), self-promo, safety observations with t, audience cues.
    Sponsor timestamps are **snapped to real transcript lines** in code; spans > 4 min are dropped as unreliable.
 5. **score**: Opus on all per-video evidence vs the brief -> score, verdict, estimated audience (+ `audienceBasis`),
-   style, flags (each brief exclusion checked, with videoId + t), reasons, per-video fit, recast picks, CPM assumption.
-   `rate` is computed in code = real median views x the CPM range, and `basis` states both.
+   style, flags (each brief exclusion checked, with videoId + t), reasons, per-video fit, recast picks. No prices.
+6. **pricing** (code only, `pricing.py` + `stats.py`, see below): `rate` (likely ask), `value` (worth to the brand),
+   `rateInputs`, from the profile listing fetched in parallel with step 2.
    `pastSponsors` = union of detected sponsor brands (code). `followers` / `views` only when the platform returned them.
 
 Per-video results are brief-independent and cached in `projects/_scans/_videos/<videoKey>/` (`video.json`, `thumb.jpg`,
@@ -64,8 +66,29 @@ Measured: fresh 7-video Selly Show scan (10-35 min videos, 150 audio-min) = **17
 (about $1.5). Cached re-scan = 60-75 s, ~$0.15.
 
 Extra (additive) fields: ScanReport `status`, `jobId`, `urls`, `maxVideos`, `audienceBasis`, `medianViews`, `stats`,
-`skipped`; ScanVideo `sponsorAt {start,end}` (segment used by /recast), `sponsorSegments[]`, `likes`, `comments`,
+`skipped`, `value`, `rateInputs`, `typicalViews` (CONTRACT §5); ScanVideo `sponsorAt {start,end}` (segment used by /recast), `sponsorSegments[]`, `likes`, `comments`,
 `language`, `hosts`, `platform`.
+
+## Pricing (rate = likely ask, value = worth to the brand)
+- **Profile stats** (`sources.profile_stats`, no downloads, ~2-6 s, runs in parallel with the deep scan): last 30
+  posts in profile order. TikTok: yt-dlp listing (views, likes, timestamps) + exact followers from the profile page
+  JSON (`statsV2.followerCount`, 3 tries). YouTube: `/videos` tab with `youtubetab:approximate_date` (views rounded
+  to 3 digits, dates approximate) + RSS exact views/dates for the overlap + `channel_follower_count`. Instagram: not
+  available without cookies -> pricing falls back to the deep-scanned videos and `basis` says so. Video-only scans
+  price the scanned videos' main account. Followers None -> no follower-tier part, and `basis` says why.
+- **Typical views** (`stats.typical_views`, shared with Discover + negotiator): drop pins (flag, else listing order),
+  drop posts < 7 days, n >= 10 -> 10% trimmed mean, else median. `rateInputs.viewsBasis` shows how.
+- **rate** = avg of [tier rate card x followers/1k] and [typical views/1k x creator-ask CPM], +25% top creator (1M+
+  followers or typical views), +15% proven deals (>= 2 sponsored posts: deep-scan sponsor reads + `#ad`-style
+  disclosures in the listing). **value** = typical views/1k x brand CPM. Tables in `pricing.py` (RO EUR; EU x1.8,
+  US x3 USD), all labelled ASSUMPTIONS in `basis`. Market: RO if the brief/language says Romania.
+- Measured (AURUM brief, 6 videos): @selly TikTok ask €5,800-11,900, worth €1,950-4,600 (2,469,267 followers,
+  typical 386,854 = trimmed mean of 28 settled posts, median 251,800). @SellyShow YouTube ask €3,300-6,100, worth
+  €1,350-2,700 (567K subs, typical 171,243 of 30, median 155,958). Before: €170-420 and €1,800-3,600 (CPM only).
+- `deals.py` shows both numbers to the §5 negotiator; campaign deals with only a `scanId` now take followers +
+  typical views from the scan (`negotiator._profile`).
+- Deep scan backfill: a listed post that can't be fetched (TikTok photo carousels: cobalt returns a picker) is
+  replaced by the next listed post so the scan keeps `maxVideos` videos.
 
 ## /recast
 `sponsorAt` (main integrated read, else first timed segment) padded by 1.5 s, forced into 20-45 s, cut points snapped

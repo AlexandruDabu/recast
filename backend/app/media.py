@@ -62,6 +62,13 @@ def normalize(src: Path, dst: Path, crf: int = 16) -> None:
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst)])
 
 
+def cut(src: Path, dst: Path, start: float, dur: float, crf: int = 16) -> None:
+    """Frame-accurate cut [start, start+dur] re-encoded to H.264 yuv420p + AAC mp4 (faststart)."""
+    run([FFMPEG, "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{dur:.3f}",
+         "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "fast", "-crf", str(crf),
+         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst)])
+
+
 def faststart_copy(src: Path, dst: Path) -> None:
     run([FFMPEG, "-y", "-v", "error", "-i", str(src), "-map", "0", "-c", "copy", "-movflags", "+faststart", str(dst)])
 

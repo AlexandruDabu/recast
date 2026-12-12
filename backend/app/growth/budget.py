@@ -120,7 +120,7 @@ def raw_views(profile: dict, demo: dict | None) -> tuple[float | None, str]:
     if demo and demo.get("avgViews") and demo.get("source") == "creator":
         return float(demo["avgViews"]), "their own insights"
     if profile.get("avgViews"):
-        return float(profile["avgViews"]), "public average of recent posts"
+        return float(profile["avgViews"]), "public typical views of recent posts (pins and <7-day posts excluded, outliers trimmed)"
     if profile.get("followers"):
         return float(profile["followers"]) * 0.08, "8% of followers (no view data)"
     return None, "no view data"
