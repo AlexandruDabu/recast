@@ -425,7 +425,7 @@ export function StudioShell({ id, initial }: { id: string; initial: Project | nu
                   busy={renderJob}
                   busyLabel={renderJob?.kind === "preview" ? "Previewing frames" : `Rendering v${(renders.at(-1)?.version ?? 0) + 1}`}
                   suggestions={project.suggestions}
-                  note={SHOWCASE && laptop === false ? 'online demo · opens finished versions · try "now in English" or "one for Chio"' : undefined}
+                  note={SHOWCASE && laptop === false ? 'online demo · opens finished versions · try "make it Pocky", "now in English" or "one for Chio"' : undefined}
                   onSend={send}
                 />
               </TabsContent>

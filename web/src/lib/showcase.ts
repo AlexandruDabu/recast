@@ -31,6 +31,7 @@ export function useLaptop(): boolean | null {
 
 // what people ask for → a word in the version's title
 const MATCH: [RegExp, RegExp][] = [
+  [/pocky|stick|table|desk|dessert|everything/i, /pocky/i],
   [/chio/i, /chio/i],
   [/english|\bus\b|usa|america|translat|\ben\b/i, /english/i],
   [/romanian|line|script|voice|say|speak|rewrite|aurum|holiday|\bad\b/i, /new line/i],
@@ -49,6 +50,6 @@ export function replayDirector(text: string, renders: Render[]): { text: string;
       };
     }
   }
-  const tries = renders.length ? ' Try "make it AURUM", "now in English" or "one for Chio".' : "";
+  const tries = renders.length ? ' Try "make it Pocky", "now in English" or "one for Chio".' : "";
   return { text: `This online demo replays finished versions; new renders run in the full studio.${tries}`, render: null };
 }
