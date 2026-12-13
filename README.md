@@ -10,6 +10,8 @@ Built in 24 hours at hackstage.ai (challenge: Brand Partnerships).
 
 *Left: a real sponsored video (Lidl Deluxe range). Right: the same shoot after one prompt: "swap the bag in his hand for Pocky, make the table Pocky flavours, and have him talk about them in English." His face, hands, background and movement are the original footage. Only the products, his line and his mouth were changed.*
 
+*No product photos were uploaded for any version. Every new product (Pocky, Chio and AURUM, a brand we invented that doesn't exist) was generated from a text description. Recast can launch products that don't exist yet, and with a brand's real product shots attached it gets even closer.*
+
 ## What it does
 
 **You set one campaign:** the budget, how many creators, videos per creator, a fee range and a target CPM. The agents then research, vet and negotiate automatically, inside that budget. When the creator delivers, Recast remakes the video for the next product or market.
@@ -31,6 +33,8 @@ Each detected item gets the cheapest technique that holds up:
 1. **Static plate (products on the table).** The camera and the products don't move, so one frame is edited with an image model and the patch is laid over every frame. A per-frame person mask keeps his hands passing in front of it. Light and film grain are matched so the patch doesn't look pasted on.
 2. **AI video edit (the product in his hand).** Only the seconds where the product moves are cut out. An image model makes a packshot (front and back), and Kling O3 Pro video-to-video repaints the product while keeping his real hand motion. SAM 3 tracks the object; optical flow fills any lost frames; the patch is registered back into the original frame.
 3. **Voice and lips (what he says).** Claude rewrites the line to fit the same time slot. ElevenLabs speaks it in his voice; demucs separates his voice from the room so the music and ambience stay. Sync-3 lip sync re-animates only the mouth, which is blended back into the original face with landmark masks, colour matching and detail transfer.
+
+**No assets needed.** The new product's look (packshot, front and back, label) is generated from a text description, so it works for products that don't exist yet. Attaching the brand's real product shots is optional and makes the match even closer.
 
 Every stage writes to disk under `projects/<id>/` and runs QA (flicker, seams, A/V offset), so any step can be re-run on its own. Paid model calls are cost-estimated and need explicit confirmation in the edit plan.
 

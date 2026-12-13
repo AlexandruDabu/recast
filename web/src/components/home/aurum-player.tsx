@@ -14,7 +14,7 @@ const CUTS = [
     poster: "/demo/review/pocky-poster.jpg",
     line: "One prompt: Pocky in his hand, Pocky on the table, his line in English. No reshoot.",
   },
-  { key: "aurum", tab: "AURUM", src: "/demo/review/promo-final-v3b.mp4", line: "New chips in his hand. New line, in his own voice." },
+  { key: "aurum", tab: "AURUM", src: "/demo/review/promo-final-v3b.mp4", line: "AURUM doesn't exist: it's an invented brand, and Recast designed its chips too. New line, in his own voice." },
   { key: "en", tab: "AURUM · English", src: "/demo/review/promo-final-en.mp4", line: "Same shoot, now in English. His voice, his lips." },
   { key: "chio", tab: "Chio", src: "/demo/review/chio-bag.mp4", line: "Another brand. Still no reshoot." },
 ] as { key: string; tab: string; src: string; poster?: string; line: string }[];
@@ -104,6 +104,10 @@ export function AurumPlayer({ initial = "pocky", className }: { initial?: Key; c
         ))}
       </div>
       <p className="mt-2 text-[14px] text-muted-foreground">{cut.line}</p>
+      <p className="mt-1.5 font-mono text-[11.5px] text-muted-foreground/70">
+        No product photos were uploaded for any cut: every new product was generated from a text description. With the brand&apos;s real
+        product shots attached, it gets even closer.
+      </p>
     </div>
   );
 }
