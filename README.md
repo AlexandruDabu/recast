@@ -12,11 +12,13 @@ Built in 24 hours at hackstage.ai (challenge: Brand Partnerships).
 
 ## What it does
 
+**You set one campaign:** the budget, how many creators, videos per creator, a fee range and a target CPM. The agents then research, vet and negotiate automatically, inside that budget. When the creator delivers, Recast remakes the video for the next product or market.
+
 | Step | What happens | Where |
 |---|---|---|
 | **01 Research** | Describe your product and audience. Agents search TikTok and Instagram, pull metrics and rank the creators your buyers actually watch. | `/scanner` |
 | **02 Vet** | Claude watches a creator's recent videos and returns a fit score, audience estimate, past sponsors, brand-safety flags and a fair price range. | `/scanner?mode=scan` |
-| **03 Negotiate** | Set one budget, a creator count and a fee range. The agent asks for audience data, prices each creator and negotiates every deal inside the budget and CPM target. | `/negotiator` |
+| **03 Negotiate** | The campaign's budget is the hard limit. The agent asks each creator for audience data, prices them in code from real benchmarks and negotiates every deal so the whole wave fits the budget and CPM target. | `/negotiator` |
 | *creator films* | The creator shoots the sponsored video as usual. | |
 | **04 Recast** | Upload the delivered video. Recast maps every promoted product and line (the Promo Map). You ask the Director in plain words for a change, and it re-renders only what changed. | `/studio` |
 

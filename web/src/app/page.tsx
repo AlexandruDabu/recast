@@ -51,7 +51,22 @@ export default function Home() {
         {/* HOW IT WORKS: five steps, one line each */}
         <section className="pb-16">
           <SectionLabel>how it works</SectionLabel>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_1fr]">
+          {/* the campaign: set once, steps 01-03 run inside it */}
+          <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_1fr_auto_1fr]">
+            <Link
+              href="/negotiator?c=cbe54c1b91f"
+              className="rounded-md border border-primary/50 bg-primary/[0.07] px-4 py-3 transition hover:border-primary lg:col-span-3"
+            >
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-mono text-[12px] font-semibold tracking-[0.15em] text-primary">YOU SET ONE CAMPAIGN</span>
+                <span className="font-mono text-[12.5px] text-foreground/85">€8,000 budget · 6 creators · 2 videos each · fee range · target CPM</span>
+              </div>
+              <div className="mt-1 text-[13.5px] text-muted-foreground">
+                The agents research, vet and negotiate automatically, inside that budget.
+              </div>
+            </Link>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto_1fr]">
             {STORY.slice(0, 3).map((s) => (
               <Step key={s.key} step={s} />
             ))}
