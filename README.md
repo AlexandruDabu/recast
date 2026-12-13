@@ -4,7 +4,7 @@
 
 Built in 24 hours at hackstage.ai (challenge: Brand Partnerships).
 
-**Live demo: https://recast-seven-theta.vercel.app** (open, no login)
+**Live demo: https://recast-seven-theta.vercel.app** (open, no login) · **Slides: [docs/RECAST-presentation.pdf](docs/RECAST-presentation.pdf)**
 
 ![Before and after: one real sponsored video, recast for another brand with one prompt](docs/img/before-after.jpg)
 
