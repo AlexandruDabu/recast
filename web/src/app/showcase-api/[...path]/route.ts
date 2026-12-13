@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { viaLaptop } from "@/lib/bridge";
+import { liveAllowed } from "@/lib/live-access";
 import snapshot from "../../../../showcase/snapshot.json";
 
 // Hosted showcase (Vercel). next.config rewrites /api/* here when RECAST_SHOWCASE=1.
@@ -17,7 +18,8 @@ const keyOf = async (ctx: Ctx) => `/api/${(await ctx.params).path.join("/")}`;
 
 export async function GET(req: NextRequest, ctx: Ctx) {
   const key = await keyOf(ctx);
-  const live = await viaLaptop(req, key, 25_000); // a laptop busy rendering answers slowly
+  // only key holders reach the laptop; everyone else gets the saved showcase
+  const live = (await liveAllowed(req)) ? await viaLaptop(req, key, 25_000) : null; // a busy laptop answers slowly
   if (key === "/api/health") {
     const body = live?.ok ? await live.json().catch(() => null) : null;
     return NextResponse.json(body ? { ...body, via: "laptop" } : { ok: true, services: {}, via: "snapshot" });
@@ -29,6 +31,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 }
 
 async function write(req: NextRequest, ctx: Ctx) {
+  if (!(await liveAllowed(req))) return NextResponse.json(OFFLINE, { status: 503 });
   const live = await viaLaptop(req, await keyOf(ctx), 280_000);
   return live ?? NextResponse.json(OFFLINE, { status: 503 });
 }
